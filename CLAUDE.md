@@ -11,10 +11,11 @@ the repo.
 - **Never push to `main` directly.** Work on a branch, open a PR into
   `main`, and let CI pass. `main` is meant to be protected by a ruleset
   that requires a PR and the **Lint, test, build** check.
-- **Merging a PR is the release** if it changes the add-on itself
-  (`manifest.json`, `background.js`, `content/`, `options/`, `icons/`).
-  PRs that only touch README, tests, `store/`, `.github/` or this file
-  release nothing.
+- **Merging a PR is the release**: every push to `main` runs the release,
+  which ships if the add-on itself (`manifest.json`, `background.js`,
+  `content/`, `options/`, `icons/`) differs from the latest `v*` tag.
+  Otherwise (README, tests, `store/`, `.github/` or this file only) it
+  releases nothing. Unreleased add-on changes go out with the next merge.
 - Merge only when the user has asked for it. Their standing request is
   "if all tests and builds pass, promote it", so once CI is green on the
   PR's head, merging is expected. Never merge red or unchecked PRs.
@@ -42,12 +43,13 @@ higher version than any before it, and this guarantees it.
   `npm run lint` (warnings are errors), `npm test`, `npm run build`. The
   PR run's summary says which version merging will release. The zip is
   under Artifacts.
-- `.github/workflows/release.yml`: on pushes to `main` touching add-on
-  paths, or manual **Run workflow**. Re-runs CI, picks the version, builds,
+- `.github/workflows/release.yml`: on every push to `main`, or manual
+  **Run workflow**. Skips if the add-on paths match the latest tag.
+  Otherwise re-runs CI, picks the version, builds,
   `gh release create vX.Y.Z --target <sha>` (this creates the tag), then
   `web-ext sign --channel=listed` if the `AMO_JWT_ISSUER` /
-  `AMO_JWT_SECRET` secrets exist. Skips a commit that already has a
-  `v*` tag.
+  `AMO_JWT_SECRET` secrets exist (they do; 1.0.2 was submitted this way).
+  The store step only submits: Mozilla reviews it, then emails the user.
 
 ## Limits of Claude cloud sessions on this repo
 
@@ -56,8 +58,9 @@ These were hit before, so don't retry them:
 - **Pushing tags is refused (HTTP 403).** That's fine: tags come from the
   release workflow.
 - **Starting a workflow by hand (workflow_dispatch) is refused** ("Resource
-  not accessible by integration"). If a release needs a manual run, ask
-  the user to click **Actions → Release → Run workflow** on `main`.
+  not accessible by integration"). It isn't needed: merging any PR releases
+  whatever's unreleased. The **Run workflow** button exists only on desktop
+  github.com, not in the GitHub mobile app.
 - A direct push to `main` may also be blocked by the session's safety
   checks. Use a PR.
 - No Firefox here (Mozilla download hosts are blocked). Tests run in
