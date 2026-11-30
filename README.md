@@ -156,7 +156,7 @@ Reference for the listing on AMO (Developer Hub → your add-on → **Edit Produ
 
 ### Signing a private copy
 
-To use a build before it's approved, sign an **unlisted** copy. That's signed automatically in a few minutes, with no human review. Give it a version above the last release but below the next one (e.g. `1.0.2.1`), and don't commit that version change:
+To use a build before it's approved, sign an **unlisted** copy. That's signed automatically in a few minutes, with no human review. Give it a version above the last release but below the next one (e.g. `1.0.3.1`), and don't commit that version change:
 
 ```sh
 npx web-ext sign --channel=unlisted --api-key=$AMO_JWT_ISSUER --api-secret=$AMO_JWT_SECRET
