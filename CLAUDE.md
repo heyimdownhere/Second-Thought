@@ -219,7 +219,7 @@ Reference for the listing on AMO (Developer Hub → your add-on → **Edit Produ
 
 **Summary** (AMO limit: 250 characters):
 
-> Makes you stop and think before opening the sites that eat your time. A short countdown and one simple question: is this really needed?
+> Makes you stop and think before opening the sites that eat your time. A short countdown and one simple question: is this really needed? No permission warnings, no access to your tabs, and nothing saved but your settings and usage totals.
 
 **Description** (written in the developer's voice; edit freely):
 
@@ -239,7 +239,7 @@ Reference for the listing on AMO (Developer Hub → your add-on → **Edit Produ
 >
 > It also counts how many times you actually went in and how long you stayed, today and this month. Backing out doesn't count. You can show those numbers on the pause screen too, if you want the reminder.
 >
-> It doesn't collect anything. No account, no tracking, no ads. Everything stays in Firefox on your device, nothing is saved from private windows, and it only gets access to the sites you add.
+> It doesn't collect anything. No account, no tracking, no ads. There are no permission warnings when you install it, and it can't see your tabs or your history: it only gets access to the sites you add. The only things it saves are your settings and the visit and time totals, and they stay in Firefox on your device. Nothing is saved from private windows.
 >
 > Works on Firefox for Android and desktop.
 
