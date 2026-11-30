@@ -20,7 +20,7 @@ const ok = (cond, name) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- fake browser for the background ---------- */
-function makeBg(openTabs = [], preset = {}) {
+function makeBg(openTabs = [], preset = {}, { android = false } = {}) {
   const L = { msg: [], upd: [], rem: [], st: [], pa: [], pr: [], start: [], inst: [] };
   const ev = (arr) => ({ addListener: (f) => arr.push(f) });
   const area = (name) => {
@@ -66,7 +66,15 @@ function makeBg(openTabs = [], preset = {}) {
       },
       unregisterContentScripts: async ({ ids }) => ids.forEach((i) => registered.delete(i)),
     },
-    tabs: { onUpdated: ev(L.upd), onRemoved: ev(L.rem), remove: async (id) => closed.push(id), query: async () => openTabs },
+    tabs: {
+      // Firefox for Android throws on tabs.onUpdated's filter argument.
+      onUpdated: {
+        addListener(f, filter) {
+          if (android && filter !== undefined) throw new Error("Incorrect argument types for tabs.onUpdated.");
+          L.upd.push(f);
+        },
+      },
+      onRemoved: ev(L.rem), remove: async (id) => closed.push(id), query: async () => openTabs },
     runtime: { onMessage: ev(L.msg), onStartup: ev(L.start), onInstalled: ev(L.inst), openOptionsPage() {} },
   };
   Object.assign(browser.storage.local.data, preset);
@@ -116,6 +124,20 @@ body { background: hotpink; font: 40px serif; }</style></head>
   ok(!bg.registered.has("site:news.test"), "does not register site without permission");
   const reg = bg.registered.get("site:reddit.test");
   ok(reg.runAt === "document_start" && reg.matches[0] === "*://*.reddit.test/*", "document_start + subdomain pattern");
+
+  // Firefox for Android: the rejected tabs.onUpdated filter must not stop the
+  // rest of background.js from adding its listeners.
+  {
+    const droid = makeBg([], {}, { android: true });
+    ok(droid.L.upd.length === 1, "android: tabs.onUpdated listener added without the filter");
+    ok(droid.L.inst.length === 1 && droid.L.start.length === 1 && droid.L.st.length >= 1 && droid.L.pa.length === 1,
+      "android: startup, install, storage and permission listeners are all added");
+    await droid.browser.storage.local.set({ sites: ["reddit.test"] });
+    droid.granted.add("*://*.reddit.test/*");
+    await fire(droid.L.pa, { origins: ["*://*.reddit.test/*"] });
+    await sleep(50);
+    ok(droid.registered.has("site:reddit.test"), "android: granting a site registers its content script");
+  }
 
   const browserApp = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
   const context = await browserApp.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2 });
@@ -290,6 +312,13 @@ body { background: hotpink; font: 40px serif; }</style></head>
   ok(!bg.registered.has("site:reddit.test"), "6 removing site unregisters script");
   const res = await L.msg[0]({ type: "check", host: "reddit.test" }, { tab: { id: 5 } });
   ok(res.prompt === false, "6 removed site no longer prompts even if a script lingers");
+  const sizeOf = async () => (await L.msg[0]({ type: "check", host: "news.test" }, { tab: { id: 60 } })).size;
+  ok((await sizeOf()) === "large", "6 pause screen size defaults to large");
+  await B.storage.local.set({ size: "huge" });
+  ok((await sizeOf()) === "large", "6 unknown pause screen size falls back to large");
+  await B.storage.local.set({ size: "xl" });
+  ok((await sizeOf()) === "xl", "6 pause screen size is passed on");
+  await B.storage.local.set({ size: "large" });
 
 
   /* 7. Firefox restart with tabs already open */

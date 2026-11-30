@@ -30,6 +30,7 @@ const DEFAULTS = {
   askOnReturn: false, // ask again when switching back to an open tab
   showStatsOnPause: false, // show today/month usage on the pause screen
   theme: "auto", // pause screen + settings: "auto" | "light" | "dark"
+  size: "large", // pause screen size: "small" | "medium" | "large" | "xl"
   turnedBack: 0,
 };
 
@@ -232,6 +233,7 @@ async function handleCheck(host, tabId, reason, priv) {
     usage: prompt && s.showStatsOnPause ? await usageNow() : null,
     askOnReturn: !!s.askOnReturn,
     theme: s.theme === "light" || s.theme === "dark" ? s.theme : "auto",
+    size: ["small", "medium", "large", "xl"].includes(s.size) ? s.size : "large",
     seconds: s.seconds,
     message: String(s.message || "").trim() || DEFAULTS.message,
   };
@@ -303,24 +305,32 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 // host access to it, i.e. when the tab is on one of the user's (granted)
 // sites. So a missing URL means the tab is somewhere else. "status" is in the
 // filter because it fires on every page load even when the URL is hidden.
-browser.tabs.onUpdated.addListener(
-  async (tabId, changeInfo, tab) => {
-    const url = changeInfo.url || (tab && tab.url);
-    if (url === "about:blank") return;
-    // A hidden URL can also be a brief placeholder while a page loads, so
-    // only trust it once the page has finished loading.
-    if (!url && changeInfo.status !== "complete") return;
-    await sessionReady;
-    const keys = [allowKey(tabId), restoredKey(tabId)];
-    const passes = await browser.storage.session.get(keys);
-    if (!Object.keys(passes).length) return;
-    const { sites } = await getSettings();
-    const site = url ? siteForUrl(url, sites) : null;
-    const stale = keys.filter((k) => k in passes && passes[k] !== site);
-    if (stale.length) await browser.storage.session.remove(stale);
-  },
-  { properties: ["url", "status"] }
-);
+async function onTabUpdated(tabId, changeInfo, tab) {
+  const url = changeInfo.url || (tab && tab.url);
+  if (url === "about:blank") return;
+  // A hidden URL can also be a brief placeholder while a page loads, so
+  // only trust it once the page has finished loading.
+  if (!url && changeInfo.status !== "complete") return;
+  await sessionReady;
+  const keys = [allowKey(tabId), restoredKey(tabId)];
+  const passes = await browser.storage.session.get(keys);
+  if (!Object.keys(passes).length) return;
+  const { sites } = await getSettings();
+  const site = url ? siteForUrl(url, sites) : null;
+  const stale = keys.filter((k) => k in passes && passes[k] !== site);
+  if (stale.length) await browser.storage.session.remove(stale);
+}
+
+// Firefox for Android rejects the filter argument ("Incorrect argument types
+// for tabs.onUpdated"). Uncaught, that error would stop this script here and
+// none of the listeners below would be added, so nothing would ever register
+// the pause script. Without the filter the handler sees more events, but it
+// only acts on URL and status changes anyway.
+try {
+  browser.tabs.onUpdated.addListener(onTabUpdated, { properties: ["url", "status"] });
+} catch {
+  browser.tabs.onUpdated.addListener(onTabUpdated);
+}
 
 browser.tabs.onRemoved.addListener((tabId) => {
   browser.storage.session.remove([allowKey(tabId), restoredKey(tabId)]);
