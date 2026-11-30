@@ -9,6 +9,11 @@
  * storage.local:   sites, seconds, message, mode, awayMinutes, turnedBack,
  *                  stats ({ day, dayVisits, dayMs, month, monthVisits, monthMs }),
  *                  "active:<site>" (last time a visible tab was on <site>)
+ * Private windows: nothing from a private tab is ever written to
+ * storage.local (Mozilla policy: private browsing data must not be stored).
+ * Their per-tab passes live only in storage.session, which is in memory
+ * and is removed when the tab closes.
+ *
  * storage.session: "allow:<tabId>"    (the site this tab already got past)
  *                  "restored:<tabId>" (tab was already open on <site> when
  *                                      Firefox started)
@@ -24,6 +29,7 @@ const DEFAULTS = {
   askOnRestore: true, // ask in tabs Firefox reopens at startup
   askOnReturn: false, // ask again when switching back to an open tab
   showStatsOnPause: false, // show today/month usage on the pause screen
+  theme: "auto", // pause screen + settings: "auto" | "light" | "dark"
   turnedBack: 0,
 };
 
@@ -125,6 +131,7 @@ async function scanOpenTabs() {
   const [{ sites }, tabs] = await Promise.all([getSettings(), browser.tabs.query({})]);
   const marks = { scanned: true };
   for (const tab of tabs) {
+    if (tab.incognito) continue;
     const site = siteForUrl(tab.url, sites);
     if (site) marks[restoredKey(tab.id)] = site;
   }
@@ -190,7 +197,7 @@ async function usageNow() {
 /* ---------- visit logic ---------- */
 
 // reason: "load" (page loaded) or "return" (tab became visible again).
-async function handleCheck(host, tabId, reason) {
+async function handleCheck(host, tabId, reason, priv) {
   await sessionReady;
   const s = await getSettings();
   const site = siteForHost(host, s.sites);
@@ -209,10 +216,8 @@ async function handleCheck(host, tabId, reason) {
     prompt = s.askOnReturn && (s.mode !== "away" || (await awayTooLong()));
   } else if (restored === site && !s.askOnRestore) {
     prompt = false;
-    await Promise.all([
-      browser.storage.session.set({ [allowKey(tabId)]: site }),
-      browser.storage.local.set({ [activeKey(site)]: Date.now() }),
-    ]);
+    await browser.storage.session.set({ [allowKey(tabId)]: site });
+    if (!priv) await browser.storage.local.set({ [activeKey(site)]: Date.now() });
   } else if (s.mode === "away") {
     prompt = await awayTooLong();
   } else if (tabId != null) {
@@ -226,20 +231,27 @@ async function handleCheck(host, tabId, reason) {
     site,
     usage: prompt && s.showStatsOnPause ? await usageNow() : null,
     askOnReturn: !!s.askOnReturn,
+    theme: s.theme === "light" || s.theme === "dark" ? s.theme : "auto",
     seconds: s.seconds,
     message: String(s.message || "").trim() || DEFAULTS.message,
   };
 }
 
-async function handleContinue(site, tabId) {
+async function handleContinue(site, tabId, priv) {
   const { sites } = await getSettings();
   if (!sites.includes(site)) return;
-  const writes = [browser.storage.local.set({ [activeKey(site)]: Date.now() }), addStats(1, 0)];
+  const writes = [];
+  // Private tabs: nothing is written to storage.local (no stats either).
+  if (!priv) {
+    writes.push(browser.storage.local.set({ [activeKey(site)]: Date.now() }));
+    writes.push(addStats(1, 0));
+  }
   if (tabId != null) writes.push(browser.storage.session.set({ [allowKey(tabId)]: site }));
   await Promise.all(writes);
 }
 
-async function markActive(site, ms) {
+async function markActive(site, ms, priv) {
+  if (priv) return;
   const { sites } = await getSettings();
   if (sites.includes(site)) {
     const slice = Number(ms);
@@ -248,9 +260,11 @@ async function markActive(site, ms) {
   }
 }
 
-async function handleNope(tabId, closeTab) {
-  const { turnedBack } = await browser.storage.local.get({ turnedBack: 0 });
-  await browser.storage.local.set({ turnedBack: (Number(turnedBack) || 0) + 1 });
+async function handleNope(tabId, closeTab, priv) {
+  if (!priv) {
+    const { turnedBack } = await browser.storage.local.get({ turnedBack: 0 });
+    await browser.storage.local.set({ turnedBack: (Number(turnedBack) || 0) + 1 });
+  }
   if (closeTab) await closeTabSafely(tabId);
 }
 
@@ -267,15 +281,16 @@ async function closeTabSafely(tabId) {
 
 browser.runtime.onMessage.addListener((msg, sender) => {
   const tabId = sender.tab ? sender.tab.id : undefined;
+  const priv = !!(sender.tab && sender.tab.incognito);
   switch (msg && msg.type) {
     case "check":
-      return handleCheck(msg.host, tabId, msg.reason === "return" ? "return" : "load");
+      return handleCheck(msg.host, tabId, msg.reason === "return" ? "return" : "load", priv);
     case "continue":
-      return handleContinue(msg.site, tabId);
+      return handleContinue(msg.site, tabId, priv);
     case "active":
-      return markActive(msg.site, msg.ms);
+      return markActive(msg.site, msg.ms, priv);
     case "nope":
-      return handleNope(tabId, !!msg.close);
+      return handleNope(tabId, !!msg.close, priv);
     case "close":
       return closeTabSafely(tabId);
   }
@@ -283,20 +298,28 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 });
 
 // A tab that leaves the site loses its pass and its "reopened" mark.
-// about:blank is skipped: a tab can show it briefly while loading.
+//
+// No "tabs" permission: Firefox only reveals a tab's URL when the add-on has
+// host access to it, i.e. when the tab is on one of the user's (granted)
+// sites. So a missing URL means the tab is somewhere else. "status" is in the
+// filter because it fires on every page load even when the URL is hidden.
 browser.tabs.onUpdated.addListener(
-  async (tabId, changeInfo) => {
-    if (!changeInfo.url || changeInfo.url === "about:blank") return;
+  async (tabId, changeInfo, tab) => {
+    const url = changeInfo.url || (tab && tab.url);
+    if (url === "about:blank") return;
+    // A hidden URL can also be a brief placeholder while a page loads, so
+    // only trust it once the page has finished loading.
+    if (!url && changeInfo.status !== "complete") return;
     await sessionReady;
     const keys = [allowKey(tabId), restoredKey(tabId)];
     const passes = await browser.storage.session.get(keys);
     if (!Object.keys(passes).length) return;
     const { sites } = await getSettings();
-    const site = siteForUrl(changeInfo.url, sites);
+    const site = url ? siteForUrl(url, sites) : null;
     const stale = keys.filter((k) => k in passes && passes[k] !== site);
     if (stale.length) await browser.storage.session.remove(stale);
   },
-  { properties: ["url"] }
+  { properties: ["url", "status"] }
 );
 
 browser.tabs.onRemoved.addListener((tabId) => {

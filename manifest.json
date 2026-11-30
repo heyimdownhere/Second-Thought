@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Second Thought",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "A gentle pause before opening the sites that eat your time.",
   "icons": {
     "48": "icons/icon-48.png",
@@ -10,8 +10,7 @@
   },
   "permissions": [
     "storage",
-    "scripting",
-    "tabs"
+    "scripting"
   ],
   "optional_host_permissions": [
     "*://*/*"
@@ -36,7 +35,7 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "second-thought@heyimdownhere",
+      "id": "{0b0ed808-5c0b-4317-a6f0-6379b24a7440}",
       "strict_min_version": "140.0",
       "data_collection_permissions": {
         "required": [

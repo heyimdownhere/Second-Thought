@@ -11,6 +11,7 @@ const DEFAULTS = {
   askOnRestore: true,
   askOnReturn: false,
   showStatsOnPause: false,
+  theme: "auto", // "auto" | "light" | "dark"
   turnedBack: 0,
   stats: {},
 };
@@ -23,6 +24,24 @@ const MESSAGES = [
   "Take a breath. Do you really want this?",
 ];
 const CUSTOM = "custom";
+
+// Apply the last-used theme right away (localStorage is synchronous), so
+// the popup doesn't flash the wrong colors before storage.local loads.
+function applyTheme(theme) {
+  const t = theme === "light" || theme === "dark" ? theme : "auto";
+  if (t === "auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", t);
+  try {
+    localStorage.setItem("theme", t);
+  } catch {
+    // Storage unavailable; the theme still applies for this view.
+  }
+}
+try {
+  applyTheme(localStorage.getItem("theme"));
+} catch {
+  // ignore
+}
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -42,6 +61,7 @@ const els = {
   askRestore: $("ask-restore"),
   askReturn: $("ask-return"),
   showStats: $("show-stats"),
+  themes: [...document.querySelectorAll("[data-theme-choice]")],
   counter: $("counter"),
   visitsDay: $("visits-day"),
   visitsDayUnit: $("visits-day-unit"),
@@ -411,6 +431,23 @@ function renderStats() {
   els.timeMonth.textContent = formatDuration(month ? s.monthMs || 0 : 0);
 }
 
+/* ---------- theme ---------- */
+
+function renderTheme() {
+  for (const b of els.themes) {
+    b.setAttribute("aria-pressed", String(b.dataset.themeChoice === state.theme));
+  }
+  applyTheme(state.theme);
+}
+
+for (const b of els.themes) {
+  b.addEventListener("click", () => {
+    state.theme = b.dataset.themeChoice;
+    renderTheme();
+    save({ theme: state.theme });
+  });
+}
+
 /* ---------- counter ---------- */
 
 function renderCounter() {
@@ -426,6 +463,7 @@ function renderAll() {
   renderMessage();
   renderMode();
   renderToggles();
+  renderTheme();
   renderCounter();
   renderStats();
 }
