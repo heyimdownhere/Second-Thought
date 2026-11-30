@@ -104,13 +104,13 @@ Every Firefox add-on has to be signed by Mozilla. Second Thought is **listed** o
 Every change reaches `main` through a pull request, and merging is the release:
 
 1. **Open a pull request into `main`.** The **CI** workflow (`ci.yml`) lints, runs `npm test`, and builds. The PR can only merge once that passes. The run's summary says which version merging will release, and the built zip is under **Artifacts** for testing.
-2. **Merge it.** If the PR changed the add-on itself (`manifest.json`, `background.js`, `content/`, `options/` or `icons/`), the **Release** workflow (`release.yml`):
+2. **Merge it.** If the add-on itself (`manifest.json`, `background.js`, `content/`, `options/` or `icons/`) differs from the latest release tag, the **Release** workflow (`release.yml`):
    1. runs the same checks again,
    2. picks the version (below),
    3. tags the merge commit `vX.Y.Z` and creates a GitHub Release with the zip,
    4. submits that version to AMO for review (when the AMO secrets are set).
 
-   PRs that only touch the README, tests, screenshots or workflows don't release anything.
+   If the add-on hasn't changed since the last release (a PR that only touches the README, tests, screenshots or workflows), nothing is released. Add-on changes that somehow missed a release go out with the next merge.
 
 **Versions:**
 - **Automatic:** the release is the latest `vX.Y.Z` tag plus one patch (`1.0.3` → `1.0.4`). You don't have to touch `manifest.json`.
@@ -118,7 +118,7 @@ Every change reaches `main` through a pull request, and merging is the release:
 
 The picked version is written into the built zip only, not committed back. So between manual bumps, `manifest.json` can show an older number than the latest release; the tags are the record. Every AMO upload needs a version higher than any before it, which this guarantees.
 
-**Re-running or releasing by hand:** **Actions → Release → Run workflow** (on `main`). It does nothing if the current commit already has a release tag.
+**Releasing by hand:** usually not needed, because the next merge picks up anything unreleased. To run it anyway, use **Actions → Release → Run workflow** on `main`. That button is on desktop github.com only; the mobile app doesn't show it.
 
 **Branch protection** (once, in GitHub **Settings → Rules → Rulesets → New branch ruleset**): target the default branch, turn on **Restrict deletions**, **Block force pushes**, **Require a pull request before merging**, and **Require status checks to pass** with the check **Lint, test, build**. To have a PR merge by itself as soon as its checks pass, also turn on **Settings → General → Allow auto-merge**, then use **Enable auto-merge** on the PR.
 

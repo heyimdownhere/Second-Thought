@@ -44,10 +44,12 @@ jobs:
       - name: Release preview
         if: github.event_name == 'pull_request'
         run: |
+          # Same rule as the release: anything in the add-on that differs
+          # from the latest release tag goes out when this PR merges.
           version=$(node .github/scripts/next-version.mjs)
-          changed=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD \
-            | grep -E '^(manifest\.json|background\.js|content/|options/|icons/)' || true)
-          if [ -n "$changed" ]; then
+          latest=$(git tag --list 'v*' --sort=-v:refname | head -1)
+          if [ -z "$latest" ] || ! git diff --quiet "$latest" HEAD -- \
+              manifest.json background.js content options icons; then
             echo "### Merging this PR releases **v${version}**" >> "$GITHUB_STEP_SUMMARY"
             echo "To release a different version, set \`version\` in manifest.json in this PR (e.g. 1.1.0)." >> "$GITHUB_STEP_SUMMARY"
           else

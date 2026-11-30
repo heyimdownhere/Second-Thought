@@ -1,6 +1,10 @@
-# Release: runs when a merge into main changes the add-on itself (manifest,
-# scripts, settings page, icons), or by hand from Actions → Release →
-# Run workflow.
+# Release: runs on every push to main (i.e. every merged PR), or by hand from
+# Actions → Release → Run workflow (desktop github.com only).
+#
+# It releases only if the add-on itself (manifest.json, background.js,
+# content/, options/, icons/) changed since the latest vX.Y.Z tag, so
+# docs/test/workflow-only merges release nothing, and add-on changes that
+# missed a release go out with the next merge.
 #
 # 1. Re-runs lint, tests and build (the CI workflow).
 # 2. Picks the version (.github/scripts/next-version.mjs): manifest.json's
@@ -18,12 +22,6 @@ name: Release
 on:
   push:
     branches: [main]
-    paths:
-      - manifest.json
-      - background.js
-      - "content/**"
-      - "options/**"
-      - "icons/**"
   workflow_dispatch:
 
 concurrency:
@@ -52,13 +50,19 @@ jobs:
           node-version: lts/*
           cache: npm
 
-      - name: Skip if this commit was already released
+      - name: Anything to release?
         id: already
         run: |
-          tag=$(git tag --points-at HEAD --list 'v*' | head -1)
-          if [ -n "$tag" ]; then
-            echo "::notice::This commit is already released as ${tag}; nothing to do."
+          latest=$(git tag --list 'v*' --sort=-v:refname | head -1)
+          if [ -z "$latest" ]; then
+            echo "No release tags yet; releasing."
+          elif git diff --quiet "$latest" HEAD -- \
+              manifest.json background.js content options icons; then
+            echo "::notice::The add-on hasn't changed since ${latest}; nothing to release."
             echo "released=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Add-on changed since ${latest}:"
+            git diff --stat "$latest" HEAD -- manifest.json background.js content options icons
           fi
 
       - name: Pick version
