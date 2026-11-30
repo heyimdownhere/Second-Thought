@@ -5,6 +5,7 @@ export default {
     "tests",
     ".github",
     "README.md",
+    "CLAUDE.md",
     "web-ext-config.mjs",
     "package.json",
     "package-lock.json",
