@@ -59,7 +59,11 @@ That's it. Everything else is optional, and changes save as you make them.
 
 ## Privacy
 
-Second Thought doesn't collect or send anything. There's no account, no tracking and no ads. Your sites, settings and usage numbers stay in Firefox on your device.
+Second Thought doesn't collect or send anything. There's no account, no tracking and no ads.
+
+- **No permission warnings at install.** It can't see your tabs or your browsing history. It only gets access to the sites you add, and gives it back when you remove one.
+- **What it saves, in Firefox on your device:** your settings (sites, wait time, message, when to ask, theme), your visit and time totals for today and this month (combined across your sites), how many times you turned back, and when you last had each of your sites open (for the "away" option).
+- **What it never saves:** the pages you visit, your tabs, or anything from private windows.
 
 ## Feedback
 
