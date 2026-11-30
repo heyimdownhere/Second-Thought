@@ -37,10 +37,12 @@ content/pause.js       the pause screen: overlay, countdown, media pausing
 options/options.*      settings page, also the toolbar popup
 icons/                 add-on icons (icon.svg is the source)
 store/                 screenshots for the AMO listing (not packaged)
-.github/workflows/     build on every push; release on version tags
+tests/                 automated tests (npm test; not packaged)
+.github/workflows/     ci.yml: checks every PR; release.yml: releases merges to main
+.github/scripts/       next-version.mjs: picks the next release version
 ```
 
-Plain JS/HTML/CSS. No build step, no dependencies. The only tool is [`web-ext`](https://github.com/mozilla/web-ext), which runs through `npx`.
+The add-on is plain JS/HTML/CSS: no build step and no runtime dependencies. `package.json` only lists dev tools ([`web-ext`](https://github.com/mozilla/web-ext) and Playwright for the tests), and none of it is packaged.
 
 ### How it works (short version)
 
@@ -57,10 +59,15 @@ Plain JS/HTML/CSS. No build step, no dependencies. The only tool is [`web-ext`](
 Requires a current Node.js LTS.
 
 ```sh
-npx web-ext lint                 # must report 0 errors / 0 warnings / 0 notices
+npm ci                           # installs the dev tools
+npx playwright install chromium  # once, for the tests
+npm run lint                     # must report 0 errors / 0 warnings / 0 notices
+npm test                         # automated tests (see below)
 npx web-ext run                  # launches a temporary Firefox profile with the add-on
-npx web-ext build                # makes web-ext-artifacts/second_thought-<version>.zip
+npm run build                    # makes web-ext-artifacts/second_thought-<version>.zip
 ```
+
+`npm test` runs `tests/*.test.js`. The integration test runs the real `background.js` in Node, with a fake `browser.*` API, wired to the real `content/pause.js` in Chromium pages. It covers the pause screen, countdown, media, visits, both modes, restarts, switching back, usage and private windows. The settings test drives `options/options.html`. Chromium stands in for Firefox, so still try changes in Firefox with `npx web-ext run`. Set `SCREENSHOT_DIR=some/folder` to also save screenshots.
 
 ### On an Android phone (USB)
 
@@ -94,25 +101,26 @@ Every Firefox add-on has to be signed by Mozilla. Second Thought is **listed** o
 
 ### Release a new version
 
-Releases are automated by GitHub Actions:
+Every change reaches `main` through a pull request, and merging is the release:
 
-```sh
-# 1. bump "version" in manifest.json (e.g. 1.0.3) and commit it
-git commit -am "Release 1.0.3"
-git push origin main
-# 2. tag that commit with the same version and push the tag
-git tag v1.0.3
-git push origin v1.0.3
-```
+1. **Open a pull request into `main`.** The **CI** workflow (`ci.yml`) lints, runs `npm test`, and builds. The PR can only merge once that passes. The run's summary says which version merging will release, and the built zip is under **Artifacts** for testing.
+2. **Merge it.** If the PR changed the add-on itself (`manifest.json`, `background.js`, `content/`, `options/` or `icons/`), the **Release** workflow (`release.yml`):
+   1. runs the same checks again,
+   2. picks the version (below),
+   3. tags the merge commit `vX.Y.Z` and creates a GitHub Release with the zip,
+   4. submits that version to AMO for review (when the AMO secrets are set).
 
-The **Release** workflow (`.github/workflows/release.yml`) then:
+   PRs that only touch the README, tests, screenshots or workflows don't release anything.
 
-1. checks the tag matches `"version"` in `manifest.json`,
-2. lints and builds,
-3. creates a GitHub Release with the zip,
-4. submits the version to AMO for review (when the AMO secrets are set).
+**Versions:**
+- **Automatic:** the release is the latest `vX.Y.Z` tag plus one patch (`1.0.3` → `1.0.4`). You don't have to touch `manifest.json`.
+- **Manual:** to jump to a specific version (e.g. a feature release `1.1.0`), set `"version"` in `manifest.json` in your PR. Any version above the latest tag is used as is. Releases after it continue from there (`1.1.1`, …).
 
-Mozilla emails you when the update is approved. Every upload needs a higher version number than any before it, even a failed one. The **Build** workflow (`ci.yml`) runs on every push and pull request; its zip is under **Artifacts** on the run's page in the **Actions** tab.
+The picked version is written into the built zip only, not committed back. So between manual bumps, `manifest.json` can show an older number than the latest release; the tags are the record. Every AMO upload needs a version higher than any before it, which this guarantees.
+
+**Re-running or releasing by hand:** **Actions → Release → Run workflow** (on `main`). It does nothing if the current commit already has a release tag.
+
+**Branch protection** (once, in GitHub **Settings → Rules → Rulesets → New branch ruleset**): target the default branch, turn on **Restrict deletions**, **Block force pushes**, **Require a pull request before merging**, and **Require status checks to pass** with the check **Lint, test, build**. To have a PR merge by itself as soon as its checks pass, also turn on **Settings → General → Allow auto-merge**, then use **Enable auto-merge** on the PR.
 
 **One-time setup** (already done for this repo): generate API keys in the AMO Developer Hub under **Tools → Manage API Keys**, then add them in GitHub under **Settings → Secrets and variables → Actions** as `AMO_JWT_ISSUER` (the "JWT issuer") and `AMO_JWT_SECRET` (the "JWT secret"). Without them, releases still build and create the GitHub Release; upload its zip in the Developer Hub by hand.
 

@@ -1,54 +1,93 @@
-# Release: push a tag that matches the manifest version, e.g.
-#   git tag v1.0.1 && git push origin v1.0.1
-# This lints, builds, publishes a GitHub Release with the zip, and (if the
-# AMO_JWT_ISSUER / AMO_JWT_SECRET secrets are set) submits the version to
-# addons.mozilla.org for review.
+# Release: runs when a merge into main changes the add-on itself (manifest,
+# scripts, settings page, icons), or by hand from Actions → Release →
+# Run workflow.
+#
+# 1. Re-runs lint, tests and build (the CI workflow).
+# 2. Picks the version (.github/scripts/next-version.mjs): manifest.json's
+#    version if it's above the latest vX.Y.Z tag (a manual bump, e.g. 1.1.0),
+#    otherwise the latest tag + 1 patch (1.0.3 -> 1.0.4).
+# 3. Builds with that version, tags the commit vX.Y.Z, publishes a GitHub
+#    Release with the zip, and submits it to addons.mozilla.org if the
+#    AMO_JWT_ISSUER / AMO_JWT_SECRET secrets are set.
+#
+# The picked version is stamped into the built manifest only; it isn't
+# committed back, because main only accepts changes through pull requests.
+# The tags are the record of what was released.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
-
-permissions:
-  contents: write
+    branches: [main]
+    paths:
+      - manifest.json
+      - background.js
+      - "content/**"
+      - "options/**"
+      - "icons/**"
+  workflow_dispatch:
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
+  checks:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   release:
+    needs: checks
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # all tags
 
       - uses: actions/setup-node@v5
         with:
           node-version: lts/*
+          cache: npm
 
-      - name: Check tag matches manifest version
+      - name: Skip if this commit was already released
+        id: already
         run: |
-          version=$(node -p "require('./manifest.json').version")
-          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "::error::Tag ${GITHUB_REF_NAME} doesn't match manifest version ${version}. Bump \"version\" in manifest.json and tag v<version>."
-            exit 1
+          tag=$(git tag --points-at HEAD --list 'v*' | head -1)
+          if [ -n "$tag" ]; then
+            echo "::notice::This commit is already released as ${tag}; nothing to do."
+            echo "released=true" >> "$GITHUB_OUTPUT"
           fi
-          echo "VERSION=${version}" >> "$GITHUB_ENV"
 
-      - name: Lint
-        run: npx --yes web-ext@10 lint --self-hosted=false --warnings-as-errors
+      - name: Pick version
+        if: steps.already.outputs.released != 'true'
+        id: version
+        run: |
+          node .github/scripts/next-version.mjs --write
+          echo "Releasing v$(node -p "require('./manifest.json').version")" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build
-        run: npx --yes web-ext@10 build
+      - name: Lint and build
+        if: steps.already.outputs.released != 'true'
+        run: |
+          npm ci
+          npm run lint
+          npm run build
 
-      - name: Create GitHub Release
+      - name: Tag and publish GitHub Release
+        if: steps.already.outputs.released != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" web-ext-artifacts/*.zip \
-            --title "Second Thought ${VERSION}" --generate-notes --verify-tag
+          gh release create "v${VERSION}" web-ext-artifacts/*.zip \
+            --target "${GITHUB_SHA}" \
+            --title "Second Thought ${VERSION}" \
+            --generate-notes
 
       - name: Submit to addons.mozilla.org
+        if: steps.already.outputs.released != 'true'
         env:
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
@@ -58,5 +97,5 @@ jobs:
             exit 0
           fi
           # Submits for review and returns; Mozilla emails you when it's live.
-          npx --yes web-ext@10 sign --channel=listed --approval-timeout=0 \
+          npx web-ext sign --channel=listed --approval-timeout=0 \
             --api-key="$AMO_JWT_ISSUER" --api-secret="$AMO_JWT_SECRET"

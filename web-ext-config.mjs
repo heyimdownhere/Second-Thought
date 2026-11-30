@@ -1,5 +1,13 @@
 // Settings for `npx web-ext …` commands run from this folder.
 export default {
-  ignoreFiles: ["store", "README.md", "web-ext-config.mjs", "package.json"],
+  ignoreFiles: [
+    "store",
+    "tests",
+    ".github",
+    "README.md",
+    "web-ext-config.mjs",
+    "package.json",
+    "package-lock.json",
+  ],
   build: { overwriteDest: true },
 };
