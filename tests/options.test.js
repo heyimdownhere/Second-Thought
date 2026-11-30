@@ -91,6 +91,15 @@ const mock = ({ granted0 }) => {
       await p.waitForTimeout(100);
       ok(!(await p.isVisible("#custom-seconds")) && (await data()).seconds === 10, "preset hides the custom field");
 
+      // Pause screen size
+      ok((await p.getAttribute("[data-size-choice='large']", "aria-pressed")) === "true", "size defaults to Large");
+      await p.click("[data-size-choice='small']");
+      await p.waitForTimeout(50);
+      ok((await data()).size === "small" &&
+        (await p.getAttribute("[data-size-choice='small']", "aria-pressed")) === "true", "pause screen size saves");
+      await p.click("[data-size-choice='large']");
+      await p.waitForTimeout(50);
+
       // Message
       ok((await p.$$eval("#message-choice option", (o) => o.length)) === 6, "five message presets + 'Write my own'");
       await p.selectOption("#message-choice", "2");

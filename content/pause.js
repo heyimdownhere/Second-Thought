@@ -143,18 +143,28 @@
 
   /* ---------- the pause screen ---------- */
 
+  // "Pause screen size" setting: multiplies every size on the pause screen.
+  const SIZES = { small: 0.7, medium: 0.85, large: 1, xl: 1.15 };
+
   const CSS = `
     :host { all: initial; }
     * { box-sizing: border-box; }
     .screen {
       --bg: #f5f3ee; --fg: #1c1b1f; --muted: #6b6870; --track: #e2ded5;
       --accent: #4b49c8; --accent-fg: #ffffff; --ghost: rgba(28,27,31,.06);
+      /* Every size is a multiple of --u, 1% of the screen's width (capped by
+         its height, for landscape and desktop), so the pause screen fills
+         most of the screen on any device, zoom or site viewport and resizes
+         itself on rotation. Plain px would shrink on sites without a mobile
+         viewport, which phones lay out about 980px wide and scale down.
+         --scale comes from the "Pause screen size" setting. */
+      --u: calc(min(1vw, .55vh) * var(--scale, 1));
       position: fixed; inset: 0;
       display: flex; align-items: center; justify-content: center;
-      padding: 32px 24px calc(32px + env(safe-area-inset-bottom));
+      padding: calc(var(--u) * 6) calc(var(--u) * 6) calc(var(--u) * 6 + env(safe-area-inset-bottom));
       overflow: auto; overscroll-behavior: contain;
       background: var(--bg); color: var(--fg);
-      font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font: calc(var(--u) * 4.4)/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased; text-align: center;
     }
     .screen.dark {
@@ -162,20 +172,20 @@
       --accent: #a6a4ff; --accent-fg: #15142a; --ghost: rgba(236,235,240,.08);
     }
     .card {
-      width: 100%; max-width: 380px;
+      width: min(calc(var(--u) * 84), 100%);
       display: flex; flex-direction: column; align-items: center;
       animation: in .35s ease-out both;
     }
     @keyframes in { from { opacity: 0; transform: translateY(6px); } }
     .site {
-      font-size: 14px; letter-spacing: .02em; color: var(--muted);
-      margin: 0 0 12px; word-break: break-all;
+      font-size: calc(var(--u) * 3.8); letter-spacing: .02em; color: var(--muted);
+      margin: 0 0 calc(var(--u) * 3); word-break: break-all;
     }
     h1 {
-      font-size: 28px; line-height: 1.25; font-weight: 650;
-      margin: 0 0 36px; letter-spacing: -.01em; overflow-wrap: anywhere;
+      font-size: calc(var(--u) * 7.6); line-height: 1.25; font-weight: 650;
+      margin: 0 0 calc(var(--u) * 8); letter-spacing: -.01em; overflow-wrap: anywhere;
     }
-    .ring { position: relative; width: 148px; height: 148px; margin-bottom: 40px; }
+    .ring { position: relative; width: calc(var(--u) * 50); height: calc(var(--u) * 50); margin-bottom: calc(var(--u) * 9); }
     .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
     .ring circle { fill: none; stroke-width: 6; }
     .track { stroke: var(--track); }
@@ -187,43 +197,38 @@
     .count {
       position: absolute; inset: 0;
       display: flex; align-items: center; justify-content: center;
-      font-size: 52px; font-weight: 600; font-variant-numeric: tabular-nums;
+      font-size: calc(var(--u) * 18); font-weight: 600; font-variant-numeric: tabular-nums;
     }
     .done .count { color: var(--accent); }
     button {
       all: unset; box-sizing: border-box; cursor: pointer;
-      width: 100%; min-height: 54px; padding: 14px 20px; border-radius: 14px;
-      font: inherit; font-size: 17px; font-weight: 600;
+      width: 100%; min-height: calc(var(--u) * 15); padding: calc(var(--u) * 3.5) calc(var(--u) * 5);
+      border-radius: calc(var(--u) * 4);
+      font: inherit; font-size: calc(var(--u) * 5); font-weight: 600;
       display: flex; align-items: center; justify-content: center;
       -webkit-tap-highlight-color: transparent;
       transition: transform .1s ease, opacity .4s ease, background-color .2s ease;
     }
     button:active { transform: scale(.98); }
-    button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+    button:focus-visible { outline: calc(var(--u) * .8) solid var(--accent); outline-offset: calc(var(--u) * .8); }
     .nope { background: var(--accent); color: var(--accent-fg); }
     .continue {
-      margin-top: 12px; color: var(--muted); font-weight: 500;
+      margin-top: calc(var(--u) * 3); color: var(--muted); font-weight: 500;
       visibility: hidden; opacity: 0;
     }
     .continue:hover { background: var(--ghost); }
     .continue.shown { visibility: visible; opacity: 1; }
-    .hint { margin: 16px 0 0; font-size: 13px; color: var(--muted); min-height: 1.45em; }
+    .hint { margin: calc(var(--u) * 4) 0 0; font-size: calc(var(--u) * 3.5); color: var(--muted); min-height: 1.45em; }
     .usage {
-      display: flex; justify-content: center; gap: 10px;
-      width: 100%; margin: -12px 0 28px;
+      display: flex; justify-content: center; gap: calc(var(--u) * 2.5);
+      width: 100%; margin: calc(var(--u) * -3) 0 calc(var(--u) * 7);
     }
     .usage div {
-      flex: 1; max-width: 180px; padding: 10px 12px; border-radius: 12px;
+      flex: 1; padding: calc(var(--u) * 2.6) calc(var(--u) * 3); border-radius: calc(var(--u) * 3);
       background: var(--ghost);
     }
-    .usage span { display: block; font-size: 12px; color: var(--muted); }
-    .usage b { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
-    @media (max-height: 520px) {
-      .usage { margin: -8px 0 16px; }
-      h1 { margin-bottom: 20px; }
-      .ring { width: 110px; height: 110px; margin-bottom: 24px; }
-      .count { font-size: 40px; }
-    }
+    .usage span { display: block; font-size: calc(var(--u) * 3.3); color: var(--muted); }
+    .usage b { font-size: calc(var(--u) * 4.1); font-weight: 600; font-variant-numeric: tabular-nums; }
     @media (prefers-reduced-motion: reduce) {
       .card { animation: none; }
       button, .bar { transition: none; }
@@ -321,6 +326,7 @@
     root.appendChild(style);
     root.appendChild(buildScreen(info));
     if (dark) root.querySelector(".screen").classList.add("dark");
+    root.querySelector(".screen").style.setProperty("--scale", String(SIZES[info.size] || 1));
 
     const $ = (sel) => root.querySelector(sel);
     const els = {

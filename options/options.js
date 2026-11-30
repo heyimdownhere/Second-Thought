@@ -12,6 +12,7 @@ const DEFAULTS = {
   askOnReturn: false,
   showStatsOnPause: false,
   theme: "auto", // "auto" | "light" | "dark"
+  size: "large", // pause screen: "small" | "medium" | "large" | "xl"
   turnedBack: 0,
   stats: {},
 };
@@ -62,6 +63,7 @@ const els = {
   askReturn: $("ask-return"),
   showStats: $("show-stats"),
   themes: [...document.querySelectorAll("[data-theme-choice]")],
+  sizes: [...document.querySelectorAll("[data-size-choice]")],
   counter: $("counter"),
   visitsDay: $("visits-day"),
   visitsDayUnit: $("visits-day-unit"),
@@ -448,6 +450,22 @@ for (const b of els.themes) {
   });
 }
 
+/* ---------- pause screen size ---------- */
+
+function renderSize() {
+  for (const b of els.sizes) {
+    b.setAttribute("aria-pressed", String(b.dataset.sizeChoice === state.size));
+  }
+}
+
+for (const b of els.sizes) {
+  b.addEventListener("click", () => {
+    state.size = b.dataset.sizeChoice;
+    renderSize();
+    save({ size: state.size });
+  });
+}
+
 /* ---------- counter ---------- */
 
 function renderCounter() {
@@ -464,6 +482,7 @@ function renderAll() {
   renderMode();
   renderToggles();
   renderTheme();
+  renderSize();
   renderCounter();
   renderStats();
 }

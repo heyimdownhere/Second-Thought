@@ -92,6 +92,15 @@ user asked; see `tools/store-screenshots.js`).
 - The pause screen builds its DOM without `innerHTML` (AMO review).
 - Background is an event page: keep state in `storage.local` /
   `storage.session`, not globals.
+- Firefox for Android throws on event filters it doesn't support (e.g.
+  `tabs.onUpdated`'s `{ properties }`). A top-level throw in
+  `background.js` stops every listener after it from being added, which
+  broke the add-on on Android in 1.0.2 and 1.0.3. Wrap such calls in
+  try/catch with an unfiltered fallback. Chromium tests won't catch it;
+  `makeBg(..., { android: true })` in the integration test fakes it.
+- Pause screen sizes are multiples of `--u` (viewport units), never
+  plain px: sites without a mobile viewport are laid out about 980px wide
+  on phones, which shrinks px-sized UI.
 - Commits and PRs must not mention model names or IDs.
 
 
@@ -167,6 +176,7 @@ npm run screenshots              # regenerates the store/ screenshots
 9. Turn on *Also ask when I switch back*. Continue into Reddit, switch to another tab, then come back → the pause shows again. "Nope" closes the tab.
 10. Switch **Theme** between Auto, Light and Dark → the settings page and the next pause screen follow it.
 11. Continue into Reddit and stay a minute → *Your usage* shows 1 visit and about 1m today. "Nope" doesn't add a visit. Turn on *Show on the pause screen* → the next pause shows the same numbers.
+12. Switch **Pause screen size** between Small and Huge → the next pause screen follows it, and on old.reddit.com (no mobile viewport) it's as big as on www.reddit.com. Rotate the phone during a pause → it resizes and still fits.
 
 ## Releasing
 
