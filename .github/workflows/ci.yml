@@ -1,31 +1,58 @@
-# Lint and build on every push and pull request. The packaged add-on is
-# attached to each run under "Artifacts" for quick testing.
-name: Build
+# Checks every pull request into main: lint, tests, build.
+# Make "Lint, test, build" a required status check for main (see README,
+# "Releasing"), so a PR can only merge when it passes.
+# The release workflow also runs this before publishing.
+name: CI
 
 on:
-  push:
-    branches: ["**"]
-    tags-ignore: ["**"]
   pull_request:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  check:
+    name: Lint, test, build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # tags, for the release preview
 
       - uses: actions/setup-node@v5
         with:
           node-version: lts/*
+          cache: npm
+
+      - name: Install test tools
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
 
       - name: Lint
-        run: npx --yes web-ext@10 lint --self-hosted=false --warnings-as-errors
+        run: npm run lint
+
+      - name: Test
+        run: npm test
 
       - name: Build
-        run: npx --yes web-ext@10 build
+        run: npm run build
+
+      - name: Release preview
+        if: github.event_name == 'pull_request'
+        run: |
+          version=$(node .github/scripts/next-version.mjs)
+          changed=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD \
+            | grep -E '^(manifest\.json|background\.js|content/|options/|icons/)' || true)
+          if [ -n "$changed" ]; then
+            echo "### Merging this PR releases **v${version}**" >> "$GITHUB_STEP_SUMMARY"
+            echo "To release a different version, set \`version\` in manifest.json in this PR (e.g. 1.1.0)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### No release: this PR doesn't change the add-on itself" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

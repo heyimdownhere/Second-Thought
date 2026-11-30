@@ -1,0 +1,14 @@
+{
+  "name": "second-thought",
+  "private": true,
+  "description": "Dev tooling only (tests). The add-on itself has no dependencies and no build step.",
+  "scripts": {
+    "test": "node tests/run.js",
+    "lint": "web-ext lint --self-hosted=false --warnings-as-errors",
+    "build": "web-ext build"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0",
+    "web-ext": "10.8.0"
+  }
+}
