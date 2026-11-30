@@ -217,7 +217,10 @@
       background: var(--ghost);
     }
     .usage span { display: block; font-size: 12px; color: var(--muted); }
-    .usage b { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .usage b {
+      display: block; font-size: 15px; font-weight: 600;
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
     @media (max-height: 520px) {
       .usage { margin: -8px 0 16px; }
       h1 { margin-bottom: 20px; }
@@ -249,7 +252,8 @@
     return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
   }
 
-  // "Today 3 visits · 42m | This month 41 visits · 5h 20m", only when the
+  // Two tiles, "Today" and "This month", each with visits and time on their
+  // own lines (so nothing wraps mid-value on a phone). Only when the
   // "Show on the pause screen" setting is on (the background sends usage).
   function usageRow(u) {
     if (!u) return "";
@@ -258,7 +262,8 @@
         "div",
         null,
         h("span", null, label),
-        h("b", null, `${visits} ${visits === 1 ? "visit" : "visits"} · ${formatDuration(ms)}`)
+        h("b", null, `${visits} ${visits === 1 ? "visit" : "visits"}`),
+        h("b", null, formatDuration(ms))
       );
     return h(
       "div",

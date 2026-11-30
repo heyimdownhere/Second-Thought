@@ -4,12 +4,16 @@ A Firefox add-on that makes you pause before opening distracting sites.
 
 Open a site from your list and a calm, full-screen pause screen covers it. It shows your message (*"Is this really needed?"*) and a short countdown. **Nope, take me back** works right away. **Continue** only appears once the countdown ends, and the countdown only runs while you're actually looking at the tab.
 
+It also keeps a private tally of your visits and time on those sites, today and this month, and can show it right on the pause screen.
+
 Works on **Firefox for desktop** (140+) and **Firefox for Android** (142+). No accounts, no tracking, nothing leaves your browser, and no permission warnings at install.
 
 <p>
-  <img src="store/pause-phone-light.png" width="260" alt="Pause screen in light mode: 'Is this really needed?' with a countdown ring and a 'Nope, take me back' button">
+  <img src="store/pause-phone-light.png" width="220" alt="Pause screen in light mode: 'Is this really needed?' with a countdown ring and a 'Nope, take me back' button">
   &nbsp;
-  <img src="store/settings-phone-dark.png" width="260" alt="Settings page in dark mode, showing sites, wait time, message, when-to-ask options and the Theme switch">
+  <img src="store/pause-usage-phone-dark.png" width="220" alt="Pause screen in dark mode with today's and this month's visits and time shown above the buttons">
+  &nbsp;
+  <img src="store/settings-phone-dark.png" width="220" alt="Settings page in dark mode: sites, wait time, message and when-to-ask options">
 </p>
 
 ## Using it
@@ -37,6 +41,7 @@ content/pause.js       the pause screen: overlay, countdown, media pausing
 options/options.*      settings page, also the toolbar popup
 icons/                 add-on icons (icon.svg is the source)
 store/                 screenshots for the AMO listing (not packaged)
+tools/                 store-screenshots.js: regenerates store/ (npm run screenshots)
 tests/                 automated tests (npm test; not packaged)
 .github/workflows/     ci.yml: checks every PR; release.yml: releases merges to main
 .github/scripts/       next-version.mjs: picks the next release version
@@ -65,6 +70,7 @@ npm run lint                     # must report 0 errors / 0 warnings / 0 notices
 npm test                         # automated tests (see below)
 npx web-ext run                  # launches a temporary Firefox profile with the add-on
 npm run build                    # makes web-ext-artifacts/second_thought-<version>.zip
+npm run screenshots              # regenerates the store/ screenshots
 ```
 
 `npm test` runs `tests/*.test.js`. The integration test runs the real `background.js` in Node, with a fake `browser.*` API, wired to the real `content/pause.js` in Chromium pages. It covers the pause screen, countdown, media, visits, both modes, restarts, switching back, usage and private windows. The settings test drives `options/options.html`. Chromium stands in for Firefox, so still try changes in Firefox with `npx web-ext run`. Set `SCREENSHOT_DIR=some/folder` to also save screenshots.
@@ -129,36 +135,50 @@ The picked version is written into the built zip only, not committed back. So be
 Reference for the listing on AMO (Developer Hub → your add-on → **Edit Product Page**):
 
 - **Name:** Second Thought
-- **Summary:** *A gentle pause before opening the sites that eat your time. Add a site, and Firefox asks "Is this really needed?" with a short countdown before letting you in.*
 - **Category:** the closest one on offer (e.g. *Other*).
 - **License:** MIT
 - **Privacy policy:** not needed. The add-on collects and sends nothing, and the manifest declares `data_collection_permissions: none`.
 - **Support:** the GitHub repo's Issues page.
-- **Screenshots** (in `store/`): phone shots at Galaxy S25 Ultra size (1440×3120) of the pause screen and settings, in light and dark (`*-phone-light.png`, `*-phone-dark.png`), plus desktop pause screens at 1280×800 (`pause-desktop-*.png`).
+- **Screenshots** (in `store/`), all at Galaxy S26 Ultra size (1440×3120, laid out like Firefox on that phone), in this order:
+  1. `pause-phone-light.png`: the pause screen mid-countdown
+  2. `pause-continue-phone-light.png`: the countdown done, with **Continue** showing
+  3. `pause-usage-phone-dark.png`: the pause screen with usage shown, in dark
+  4. `settings-phone-light.png` / `settings-phone-dark.png`: the settings page
+  5. `settings-usage-phone-light.png`: the bottom of settings, with *Your usage*
+
+  `npm run screenshots` regenerates them from the current code.
 - **Icon:** taken from `icons/icon-128.png` automatically.
 - **Source code question** ("Do you use code generators, minifiers, bundlers…?"): **No**.
 
+**Summary** (AMO limit: 250 characters):
+
+> Pause before you open the sites that eat your time. Second Thought asks "Is this really needed?" and makes you wait a few seconds before letting you in. Turning back is always one tap away.
+
 **Description:**
 
-> Second Thought is an app lock for distracting websites.
+> You know the reflex. You open a new tab, your fingers type "red…", and twenty minutes are gone.
 >
-> Add the sites you want to think twice about. When you open one, a calm full-screen pause covers the page and asks "Is this really needed?" while a short countdown runs.
+> Second Thought puts a small speed bump in front of the sites you choose. When you open one, the page stays hidden behind a calm screen that asks "Is this really needed?" and counts down a few seconds. "Nope, take me back" is there right away. "Continue" only shows up once the timer ends, and the timer only runs while you're actually looking at the tab, so you can't leave it in the background and wait it out.
 >
-> • "Nope, take me back" is always one tap away.
-> • "Continue" only appears once the countdown ends, and the countdown only runs while you're looking at the tab.
-> • The page stays hidden and any video or audio stays paused until you continue.
-> • Choose to be asked every time, or only after you've been away for a while.
-> • Optionally ask again when you switch back to the tab, or after Firefox restarts.
-> • Pick one of five messages, or write your own.
+> Often, those few seconds are all it takes to change your mind.
+>
+> Everything you can set fits on one screen:
+> • Your sites. Type reddit.com, and old.reddit.com and m.reddit.com are covered too.
+> • How long to wait: 5, 10, 30 or 60 seconds, or any number you like.
+> • What it asks you. Pick one of five messages, or write your own.
+> • When to ask: every time you open the site, or only if you've been away for a while.
+> • Whether to ask again when you switch back to the tab, or after Firefox restarts.
 > • Light, dark, or follow your system.
 >
-> The settings fit on one screen: your sites, the wait time, your message, when to ask, and the theme. No accounts, no tracking, no sync, and nothing leaves your browser. There are no permission warnings at install: Firefox only asks for access to the sites you add, and nothing is saved from private windows.
+> It also keeps a quiet tally of how many times you went in today and this month, and how long you stayed. Turning back doesn't count as a visit. If you'd like to see those numbers right on the pause screen, there's a switch for that.
 >
-> Works on Firefox for desktop and Android.
+> Videos and sound stay paused until you continue. Nothing is shared with anyone: no accounts, no tracking, no ads. Everything stays in your browser, nothing is saved from private windows, and Firefox only asks for access to the sites you add.
+>
+> Works on Firefox for Android and desktop.
 
 **Notes to reviewer:**
 
-> No build step, no remote code, no third-party libraries; all files are hand-written and unminified. Permissions: only `storage` (settings) and `scripting` (registers the content script only for sites the user adds); no `tabs` permission. Tab URLs are only visible for sites the user granted, which is all the add-on needs: a tab whose URL is hidden has left the user's sites. Host access is requested per site at runtime via `optional_host_permissions`; nothing is requested at install. No data leaves the browser (`data_collection_permissions: none`). Settings and a per-site "last active" time are kept in `storage.local`; nothing from private windows is written there (private tabs only get an in-memory per-tab pass in `storage.session`). The pause screen is user-configured and only closes a tab or goes back when the user taps "Nope".
+> No build step, no remote code, no third-party libraries; all files are hand-written and unminified. Permissions: only `storage` (settings) and `scripting` (registers the content script only for sites the user adds); no `tabs` permission. Tab URLs are only visible for sites the user granted, which is all the add-on needs: a tab whose URL is hidden has left the user's sites. Host access is requested per site at runtime via `optional_host_permissions`; nothing is requested at install. No data leaves the browser (`data_collection_permissions: none`). Settings, a per-site "last active" time and today's/this month's usage totals are kept in `storage.local`; nothing from private windows is written there (private tabs only get an in-memory per-tab pass in `storage.session`). The pause screen is user-configured and only closes a tab or goes back when the user taps "Nope".
 >
 > To test: open the toolbar popup, add `example.com`, allow the permission, then open https://example.com. A pause screen appears; "Continue" shows after 10 seconds. No account or credentials needed.
 

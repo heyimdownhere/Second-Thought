@@ -76,8 +76,9 @@ npm test          # tests/*.test.js; all must pass
 ```
 
 Add or update tests in `tests/` for behavior changes. When the UI changes,
-update the README and the `store/` screenshots. `SCREENSHOT_DIR=<folder>
-npm test` saves fresh screenshots there to copy over.
+update the README and regenerate the store screenshots with
+`npm run screenshots` (all at Galaxy S26 Ultra size, 1440x3120, as the
+user asked; see `tools/store-screenshots.js`).
 
 ## Code rules worth knowing
 

@@ -5,7 +5,8 @@
   "scripts": {
     "test": "node tests/run.js",
     "lint": "web-ext lint --self-hosted=false --warnings-as-errors",
-    "build": "web-ext build"
+    "build": "web-ext build",
+    "screenshots": "node tools/store-screenshots.js"
   },
   "devDependencies": {
     "playwright": "1.63.0",

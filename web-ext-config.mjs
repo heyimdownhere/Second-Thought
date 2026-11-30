@@ -3,6 +3,7 @@ export default {
   ignoreFiles: [
     "store",
     "tests",
+    "tools",
     ".github",
     "README.md",
     "CLAUDE.md",
