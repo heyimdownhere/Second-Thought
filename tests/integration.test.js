@@ -435,7 +435,7 @@ body { background: hotpink; font: 40px serif; }</style></head>
     await u.goto("http://reddit.test/");
     await sleep(400);
     const txt = await st(u, `return r.querySelector('.usage')?.textContent`);
-    ok(txt === "Today3 visits42mThis month41 visits5h 20m", "10 ON: usage shown (" + txt + ")");
+    ok(txt === "Today3 visits · 42mThis month41 visits · 5h 20m", "10 ON: usage shown (" + txt + ")");
     await shot(u, "overlay-usage.png");
   }
 

@@ -152,27 +152,27 @@ Reference for the listing on AMO (Developer Hub → your add-on → **Edit Produ
 
 **Summary** (AMO limit: 250 characters):
 
-> Pause before you open the sites that eat your time. Second Thought asks "Is this really needed?" and makes you wait a few seconds before letting you in. Turning back is always one tap away.
+> Makes you stop and think before opening the sites that eat your time. A short countdown and one simple question: is this really needed?
 
-**Description:**
+**Description** (written in the developer's voice; edit freely):
 
-> You know the reflex. You open a new tab, your fingers type "red…", and twenty minutes are gone.
+> I made Second Thought because I kept opening Reddit without meaning to. Not on purpose, just muscle memory. New tab, type a couple of letters, and half an hour's gone.
 >
-> Second Thought puts a small speed bump in front of the sites you choose. When you open one, the page stays hidden behind a calm screen that asks "Is this really needed?" and counts down a few seconds. "Nope, take me back" is there right away. "Continue" only shows up once the timer ends, and the timer only runs while you're actually looking at the tab, so you can't leave it in the background and wait it out.
+> Now when I open one of my sites, it doesn't load right away. I get a plain screen asking "Is this really needed?" and a short countdown. If the answer's no, I tap "Nope, take me back" and that's it. If it's yes, "Continue" shows up when the countdown ends. The countdown only runs while you're looking at the tab, so you can't leave it in the background and come back later.
 >
-> Often, those few seconds are all it takes to change your mind.
+> It's a small thing, but most of the time those ten seconds are enough for me to close it.
 >
-> Everything you can set fits on one screen:
-> • Your sites. Type reddit.com, and old.reddit.com and m.reddit.com are covered too.
-> • How long to wait: 5, 10, 30 or 60 seconds, or any number you like.
-> • What it asks you. Pick one of five messages, or write your own.
-> • When to ask: every time you open the site, or only if you've been away for a while.
-> • Whether to ask again when you switch back to the tab, or after Firefox restarts.
-> • Light, dark, or follow your system.
+> You can change:
+> • which sites it covers (subdomains included)
+> • how long the wait is
+> • the message (pick one of a few, or write your own)
+> • whether it asks every time, or only after you've been away for a while
+> • whether it asks again when you switch back to the tab, or after Firefox restarts
+> • light or dark mode
 >
-> It also keeps a quiet tally of how many times you went in today and this month, and how long you stayed. Turning back doesn't count as a visit. If you'd like to see those numbers right on the pause screen, there's a switch for that.
+> It also counts how many times you actually went in and how long you stayed, today and this month. Backing out doesn't count. You can show those numbers on the pause screen too, if you want the reminder.
 >
-> Videos and sound stay paused until you continue. Nothing is shared with anyone: no accounts, no tracking, no ads. Everything stays in your browser, nothing is saved from private windows, and Firefox only asks for access to the sites you add.
+> It doesn't collect anything. No account, no tracking, no ads. Everything stays in Firefox on your device, nothing is saved from private windows, and it only gets access to the sites you add.
 >
 > Works on Firefox for Android and desktop.
 
