@@ -362,14 +362,46 @@ input:focus-visible { outline: none; }
   pointer-events: none;
 }
 
-/* ---------- footer & toast ---------- */
+/* ---------- usage ---------- */
 
-footer {
-  margin-top: 28px;
+.stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.tile {
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.tile p { margin: 0; color: var(--muted); }
+
+.tile p + p { margin-top: 2px; }
+
+.tile .tile-label {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tile strong {
+  color: var(--fg);
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.turned {
+  margin: 14px 0 0;
   text-align: center;
   font-size: 13px;
   color: var(--muted);
 }
+
+/* ---------- toast ---------- */
 
 .toast {
   position: fixed;

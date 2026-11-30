@@ -22,6 +22,8 @@ Tap the toolbar button (on Android: **⋮ menu → Extensions → Second Thought
 | **Message** | Pick one of five messages, or choose **Write my own…** and type yours. |
 | **When to ask** | *Every time I open the site*: once you continue, that tab stays unlocked until it leaves the site. *Only if I've been away for N minutes*: no pause if you were on the site recently. |
 | **Also ask after Firefox restarts** | On (default): a tab Firefox reopens on a listed site asks again. Off: tabs that were already open when Firefox started go straight through. |
+| **Your usage** | Visits and time for today and this month, across all your sites. A visit counts only when you tap **Continue**; "Nope" doesn't count. Time counts only while a site's tab is on screen after you got in. |
+| **Show on the pause screen** | Off (default). On: the pause screen also shows today's and this month's visits and time, right above the buttons. |
 | **Also ask when I switch back** | Off (default). On: coming back to a site's tab (from another tab or app, or after locking the phone) asks again. In *away* mode it only asks if you were gone longer than your minutes. "Nope" on this pause closes the tab. |
 
 Changes save as you make them.
@@ -46,6 +48,7 @@ Plain JS/HTML/CSS. No build step, no dependencies. The only tool is [`web-ext`](
 - **Visits:** in *every time* mode, a per-tab pass (`allow:<tabId>` in `storage.session`) is set on Continue. It's cleared when the tab goes to another site or closes. In *away* mode, `active:<site>` in `storage.local` is refreshed every 30 s and on visibility changes while a visible tab is on the site.
 - **Back/Forward:** returning to a page from the back/forward cache counts as a new visit, so it's checked again.
 - **Restarting Firefox:** passes live in `storage.session`, which Firefox clears when it quits, so a reopened tab asks again by default. The first time the background runs in a session, it notes which tabs are already open on a listed site (`restored:<tabId>`). With *Also ask after Firefox restarts* off, that mark lets the tab's first load through.
+- **Usage:** `stats` in `storage.local` holds today's and this month's totals (local time) and resets itself when the day or month changes. Continue adds a visit. Each heartbeat reports how long the page was on screen since the last one. Counting stops while the tab is hidden or the pause screen is up, and slices over 45 s (sleep, frozen timers) are capped. Nothing leaves the device.
 - **Switching back:** with *Also ask when I switch back* on, the content script hides the page as soon as the tab becomes hidden. When the tab is visible again, it asks the background (`reason: "return"`) and either shows the pause or reveals the page.
 
 ## Develop and test
@@ -80,6 +83,7 @@ npx web-ext build                # makes web-ext-artifacts/second_thought-<versi
 6. `old.reddit.com` is covered. Remove `reddit.com` → no more prompts.
 7. With Reddit open in a tab (in *every time* mode), quit Firefox and start it again → the reopened Reddit tab asks again. Turn off *Also ask after Firefox restarts* and repeat → it doesn't.
 8. Turn on *Also ask when I switch back*. Continue into Reddit, switch to another tab, then come back → the pause shows again. "Nope" closes the tab.
+9. Continue into Reddit and stay a minute → *Your usage* shows 1 visit and about 1m today. "Nope" doesn't add a visit. Turn on *Show on the pause screen* → the next pause shows the same numbers.
 
 ## Publish on addons.mozilla.org (AMO)
 

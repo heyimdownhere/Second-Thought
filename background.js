@@ -7,6 +7,7 @@
  * in globals, because Firefox may unload this page at any time.
  *
  * storage.local:   sites, seconds, message, mode, awayMinutes, turnedBack,
+ *                  stats ({ day, dayVisits, dayMs, month, monthVisits, monthMs }),
  *                  "active:<site>" (last time a visible tab was on <site>)
  * storage.session: "allow:<tabId>"    (the site this tab already got past)
  *                  "restored:<tabId>" (tab was already open on <site> when
@@ -22,6 +23,7 @@ const DEFAULTS = {
   awayMinutes: 15,
   askOnRestore: true, // ask in tabs Firefox reopens at startup
   askOnReturn: false, // ask again when switching back to an open tab
+  showStatsOnPause: false, // show today/month usage on the pause screen
   turnedBack: 0,
 };
 
@@ -140,6 +142,51 @@ async function takeRestoredMark(tabId) {
   return site || null;
 }
 
+/* ---------- usage stats ---------- */
+
+// Totals across all listed sites, for today and this month (local time).
+// A visit is a tap on Continue ("Nope" doesn't count); time is on-screen
+// time after getting in.
+const pad = (n) => String(n).padStart(2, "0");
+const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+const dayKey = (d) => `${monthKey(d)}-${pad(d.getDate())}`;
+
+// Updates are queued so concurrent reports from several tabs don't
+// overwrite each other.
+let statsQueue = Promise.resolve();
+function addStats(visits, ms) {
+  statsQueue = statsQueue
+    .then(async () => {
+      const { stats } = await browser.storage.local.get("stats");
+      const now = new Date();
+      const s = { ...(stats || {}) };
+      if (s.day !== dayKey(now)) Object.assign(s, { day: dayKey(now), dayVisits: 0, dayMs: 0 });
+      if (s.month !== monthKey(now)) Object.assign(s, { month: monthKey(now), monthVisits: 0, monthMs: 0 });
+      s.dayVisits += visits;
+      s.monthVisits += visits;
+      s.dayMs += ms;
+      s.monthMs += ms;
+      await browser.storage.local.set({ stats: s });
+    })
+    .catch((e) => console.error("Second Thought: stats update failed", e));
+  return statsQueue;
+}
+
+// Current totals; ones saved on an earlier day or month count as zero.
+async function usageNow() {
+  const { stats } = await browser.storage.local.get("stats");
+  const s = stats || {};
+  const now = new Date();
+  const today = s.day === dayKey(now);
+  const month = s.month === monthKey(now);
+  return {
+    dayVisits: today ? s.dayVisits || 0 : 0,
+    dayMs: today ? s.dayMs || 0 : 0,
+    monthVisits: month ? s.monthVisits || 0 : 0,
+    monthMs: month ? s.monthMs || 0 : 0,
+  };
+}
+
 /* ---------- visit logic ---------- */
 
 // reason: "load" (page loaded) or "return" (tab became visible again).
@@ -177,6 +224,7 @@ async function handleCheck(host, tabId, reason) {
   return {
     prompt,
     site,
+    usage: prompt && s.showStatsOnPause ? await usageNow() : null,
     askOnReturn: !!s.askOnReturn,
     seconds: s.seconds,
     message: String(s.message || "").trim() || DEFAULTS.message,
@@ -186,14 +234,16 @@ async function handleCheck(host, tabId, reason) {
 async function handleContinue(site, tabId) {
   const { sites } = await getSettings();
   if (!sites.includes(site)) return;
-  const writes = [browser.storage.local.set({ [activeKey(site)]: Date.now() })];
+  const writes = [browser.storage.local.set({ [activeKey(site)]: Date.now() }), addStats(1, 0)];
   if (tabId != null) writes.push(browser.storage.session.set({ [allowKey(tabId)]: site }));
   await Promise.all(writes);
 }
 
-async function markActive(site) {
+async function markActive(site, ms) {
   const { sites } = await getSettings();
   if (sites.includes(site)) {
+    const slice = Number(ms);
+    if (slice > 0 && slice <= 60_000) await addStats(0, slice);
     await browser.storage.local.set({ [activeKey(site)]: Date.now() });
   }
 }
@@ -223,7 +273,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     case "continue":
       return handleContinue(msg.site, tabId);
     case "active":
-      return markActive(msg.site);
+      return markActive(msg.site, msg.ms);
     case "nope":
       return handleNope(tabId, !!msg.close);
     case "close":

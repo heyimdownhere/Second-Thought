@@ -10,7 +10,9 @@ const DEFAULTS = {
   awayMinutes: 15,
   askOnRestore: true,
   askOnReturn: false,
+  showStatsOnPause: false,
   turnedBack: 0,
+  stats: {},
 };
 const PRESETS = [5, 10, 30, 60];
 const MESSAGES = [
@@ -39,7 +41,14 @@ const els = {
   awayMinutes: $("away-minutes"),
   askRestore: $("ask-restore"),
   askReturn: $("ask-return"),
+  showStats: $("show-stats"),
   counter: $("counter"),
+  visitsDay: $("visits-day"),
+  visitsDayUnit: $("visits-day-unit"),
+  visitsMonth: $("visits-month"),
+  visitsMonthUnit: $("visits-month-unit"),
+  timeDay: $("time-day"),
+  timeMonth: $("time-month"),
   toast: $("toast"),
 };
 
@@ -359,6 +368,7 @@ els.awayMinutes.addEventListener("blur", () => {
 for (const [el, key] of [
   [els.askRestore, "askOnRestore"],
   [els.askReturn, "askOnReturn"],
+  [els.showStats, "showStatsOnPause"],
 ]) {
   el.addEventListener("change", () => {
     state[key] = el.checked;
@@ -369,6 +379,36 @@ for (const [el, key] of [
 function renderToggles() {
   els.askRestore.checked = !!state.askOnRestore;
   els.askReturn.checked = !!state.askOnReturn;
+  els.showStats.checked = !!state.showStatsOnPause;
+}
+
+/* ---------- usage ---------- */
+
+const pad = (n) => String(n).padStart(2, "0");
+const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+const dayKey = (d) => `${monthKey(d)}-${pad(d.getDate())}`;
+
+function formatDuration(ms) {
+  const minutes = Math.floor(ms / 60_000);
+  if (ms > 0 && minutes === 0) return "<1m";
+  const h = Math.floor(minutes / 60);
+  return h ? `${h}h ${minutes % 60}m` : `${minutes}m`;
+}
+
+function renderStats() {
+  const s = state.stats || {};
+  const now = new Date();
+  // Totals saved on an earlier day or month count as zero now.
+  const today = s.day === dayKey(now);
+  const month = s.month === monthKey(now);
+  const visitsDay = today ? s.dayVisits || 0 : 0;
+  const visitsMonth = month ? s.monthVisits || 0 : 0;
+  els.visitsDay.textContent = String(visitsDay);
+  els.visitsDayUnit.textContent = visitsDay === 1 ? "visit" : "visits";
+  els.visitsMonth.textContent = String(visitsMonth);
+  els.visitsMonthUnit.textContent = visitsMonth === 1 ? "visit" : "visits";
+  els.timeDay.textContent = formatDuration(today ? s.dayMs || 0 : 0);
+  els.timeMonth.textContent = formatDuration(month ? s.monthMs || 0 : 0);
 }
 
 /* ---------- counter ---------- */
@@ -387,19 +427,19 @@ function renderAll() {
   renderMode();
   renderToggles();
   renderCounter();
+  renderStats();
 }
 
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  let sitesChanged = false;
-  for (const key of Object.keys(DEFAULTS)) {
-    if (key in changes) {
-      state[key] = changes[key].newValue ?? DEFAULTS[key];
-      if (key === "sites") sitesChanged = true;
-    }
-  }
+  const keys = Object.keys(DEFAULTS).filter((key) => key in changes);
+  if (!keys.length) return; // e.g. "active:<site>" heartbeats
+  for (const key of keys) state[key] = changes[key].newValue ?? DEFAULTS[key];
+  // Stats change every 30 s while a site is open: redraw only the tiles,
+  // so the rest of the page doesn't jump while it's being used.
+  if (keys.every((key) => key === "stats")) return renderStats();
   renderAll();
-  if (sitesChanged) refreshPermissions();
+  if (keys.includes("sites")) refreshPermissions();
 });
 
 browser.permissions.onAdded.addListener(refreshPermissions);

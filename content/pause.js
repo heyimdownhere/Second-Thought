@@ -210,7 +210,18 @@
     .continue:hover { background: var(--ghost); }
     .continue.shown { visibility: visible; opacity: 1; }
     .hint { margin: 16px 0 0; font-size: 13px; color: var(--muted); min-height: 1.45em; }
+    .usage {
+      display: flex; justify-content: center; gap: 10px;
+      width: 100%; margin: -12px 0 28px;
+    }
+    .usage div {
+      flex: 1; max-width: 180px; padding: 10px 12px; border-radius: 12px;
+      background: var(--ghost);
+    }
+    .usage span { display: block; font-size: 12px; color: var(--muted); }
+    .usage b { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
     @media (max-height: 520px) {
+      .usage { margin: -8px 0 16px; }
       h1 { margin-bottom: 20px; }
       .ring { width: 110px; height: 110px; margin-bottom: 24px; }
       .count { font-size: 40px; }
@@ -233,7 +244,33 @@
     return el;
   }
 
-  function buildScreen() {
+  function formatDuration(ms) {
+    const minutes = Math.floor(ms / 60_000);
+    if (ms > 0 && minutes === 0) return "<1m";
+    const hours = Math.floor(minutes / 60);
+    return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+  }
+
+  // "Today 3 visits · 42m | This month 41 visits · 5h 20m", only when the
+  // "Show on the pause screen" setting is on (the background sends usage).
+  function usageRow(u) {
+    if (!u) return "";
+    const cell = (label, visits, ms) =>
+      h(
+        "div",
+        null,
+        h("span", null, label),
+        h("b", null, `${visits} ${visits === 1 ? "visit" : "visits"} · ${formatDuration(ms)}`)
+      );
+    return h(
+      "div",
+      { class: "usage" },
+      cell("Today", u.dayVisits || 0, u.dayMs || 0),
+      cell("This month", u.monthVisits || 0, u.monthMs || 0)
+    );
+  }
+
+  function buildScreen(info) {
     const circle = (cls) => h("circle", { class: cls, cx: "60", cy: "60", r: String(RING_RADIUS) });
     return h(
       "div",
@@ -249,6 +286,7 @@
           h("svg", { viewBox: "0 0 120 120", "aria-hidden": "true" }, circle("track"), circle("bar")),
           h("span", { class: "count" })
         ),
+        usageRow(info.usage),
         h("button", { class: "nope", type: "button" }, "Nope, take me back"),
         h("button", { class: "continue", type: "button", tabindex: "-1" }, "Continue"),
         h("p", { class: "hint" })
@@ -282,7 +320,7 @@
     const style = document.createElement("style");
     style.textContent = CSS;
     root.appendChild(style);
-    root.appendChild(buildScreen());
+    root.appendChild(buildScreen(info));
 
     const $ = (sel) => root.querySelector(sel);
     const els = {
@@ -443,34 +481,59 @@
 
   /* ---------- after the page is let through ---------- */
 
-  // Keeps "away" mode's last-active time fresh, and handles switching back
-  // to this tab.
+  // Time on screen is counted while the page is let through and the tab is
+  // visible, and reported with each heartbeat. Each heartbeat also keeps
+  // "away" mode's last-active time fresh.
+  const MAX_SLICE = 45_000; // ignore gaps longer than this (sleep, frozen timers)
+  let countingSince = null;
+
+  function startCounting() {
+    countingSince = !holding && document.visibilityState === "visible" ? Date.now() : null;
+  }
+
+  function takeElapsed() {
+    if (countingSince == null) return 0;
+    const now = Date.now();
+    const ms = Math.max(0, Math.min(now - countingSince, MAX_SLICE));
+    countingSince = now;
+    return ms;
+  }
+
+  function beat() {
+    if (holding || !heartbeatSite) return;
+    send({ type: "active", site: heartbeatSite, ms: takeElapsed() }).catch(() => {});
+  }
+
   function startHeartbeat(site) {
-    if (!site || heartbeatSite) return;
+    if (!site) return;
+    startCounting();
+    if (heartbeatSite) return; // listeners already set up
     heartbeatSite = site;
-    const beat = () => {
-      if (!holding) send({ type: "active", site }).catch(() => {});
-    };
+
     const beatIfVisible = () => {
       if (document.visibilityState === "visible") beat();
     };
     beatIfVisible();
     setInterval(beatIfVisible, 30_000);
-    window.addEventListener("pagehide", beat);
+    window.addEventListener("pagehide", () => {
+      beat();
+      countingSince = null;
+    });
 
     document.addEventListener("visibilitychange", () => {
       if (holding) return;
       if (document.visibilityState === "hidden") {
         beat();
+        countingSince = null;
         // Hide now, so the page can't flash before the check on return.
         if (askOnReturn) hidePage();
       } else {
-        checkOnReturn(beat);
+        checkOnReturn();
       }
     });
   }
 
-  async function checkOnReturn(beat) {
+  async function checkOnReturn() {
     let res = null;
     try {
       res = await send({ type: "check", host: location.hostname, reason: "return" });
@@ -484,6 +547,7 @@
       showOverlay({ ...res, returning: true });
     } else {
       showPage();
+      startCounting();
       beat();
     }
   }
