@@ -1,7 +1,12 @@
-# Checks every pull request into main: lint, tests, build.
-# Make "Lint, test, build" a required status check for main (see README,
-# "Releasing"), so a PR can only merge when it passes.
-# The release workflow also runs this before publishing.
+# Checks every pull request into main:
+#   "Lint, test, build"  lint, the automated tests (Chromium, faked
+#                        browser.*), and the build
+#   "Real Firefox"       loads the built add-on into real desktop Firefox and
+#                        walks through the main journey (tests/firefox/)
+# Make both required status checks for main (see CLAUDE.md, "Releasing"), so a
+# PR can only merge when they pass.
+# The release workflow also runs this before publishing, but only the first
+# job: the PR already passed Real Firefox before it could be merged.
 name: CI
 
 on:
@@ -61,3 +66,36 @@ jobs:
           name: second-thought-${{ github.sha }}
           path: web-ext-artifacts/*.zip
           if-no-files-found: error
+
+  firefox:
+    name: Real Firefox
+    # github.workflow is the *calling* workflow's name when this file is
+    # reused, so this skips when the Release workflow calls it.
+    if: github.workflow == 'CI'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - run: npm ci
+
+      - name: Versions
+        run: |
+          firefox --version
+          geckodriver --version || true
+
+      - name: Smoke test in real Firefox
+        run: npm run test:firefox
+
+      - name: Keep the failure screenshot
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firefox-failure
+          path: tests/firefox/out/
+          if-no-files-found: ignore

@@ -4,12 +4,14 @@
   "description": "Dev tooling only (tests). The add-on itself has no dependencies and no build step.",
   "scripts": {
     "test": "node tests/run.js",
+    "test:firefox": "node tests/firefox/smoke.js",
     "lint": "web-ext lint --self-hosted=false --warnings-as-errors",
     "build": "web-ext build",
     "screenshots": "node tools/store-screenshots.js"
   },
   "devDependencies": {
     "playwright": "1.63.0",
+    "selenium-webdriver": "4.54.0",
     "web-ext": "10.8.0"
   }
 }
