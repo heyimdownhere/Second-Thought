@@ -120,6 +120,26 @@ user asked; see `tools/store-screenshots.js`).
 - Commits and PRs must not mention model names or IDs.
 
 
+## To do (leftovers)
+
+Last updated 2026-12-02, after 1.2.1. Tick items off (or delete them) as they're done, and add new ones as they come up. Keep it short: this is what's still open, not a history.
+
+**For the owner** (only they can do these):
+- [ ] **Try 1.2.1 on the phone** once Mozilla approves it. Settings: every site shows a green **Active**. Open a listed site in a new tab: the pause screen appears. Tap Continue and stay a minute: *Your usage* shows the visit and time. Tap Nope on another visit: *turned back* and *saved* go up. The Android pause screen was broken in 1.0.2 and 1.0.3 and fixed since, but it hasn't been confirmed on a real phone yet.
+- [ ] **Branch ruleset**: make **Real Firefox** a required check next to **Lint, test, build**, and confirm the ruleset itself is on (PR required, force pushes blocked). It's still a convention until then.
+- [ ] **Store page** (Developer Hub → Edit Product Page): paste the summary and description from "Store listing" below, and upload the screenshots in `store/` in the order listed there. The settings ones changed again in 1.2.1 to show **Active**.
+- [ ] **Store category**: not chosen yet. Suggested: *Social & Communication*, or leave "doesn't fit any category".
+- [ ] **README install link** (`addons.mozilla.org/firefox/addon/second-thoughts/`): open it once to confirm it works. It was built from the store's upload reply and never checked.
+
+**For Claude** (ask first where marked):
+- [ ] **Android coverage in CI** (ask first): run the add-on in Firefox for Android on an emulator. The Real Firefox test is desktop only, and desktop accepts things that broke Android. It's heavy (about 10 minutes) and can be flaky.
+- [ ] **Day-by-day turned back** (ask first): a per-day view of times turned back across the month, if that's what "daily per month" meant. It was asked and never answered; today and this month are what exist.
+- [ ] **Watch the Real Firefox test for flakiness.** It's green on Firefox 160 and 161 and gates every PR. If it flakes, find the cause rather than re-running.
+- [ ] **Small upkeep**: CI warns that `actions/upload-artifact@v4` runs on Node 20 (forced to Node 24); bump it when a newer major is out. Dependabot isn't set up.
+
+**Out of scope on purpose** (the owner's original brief; don't add): schedules or time windows, per-site settings, passwords, block sets, regex, keyword blocking, sync, and analytics beyond the usage totals already there.
+
+
 # Developer reference
 
 (Moved from the README so the README stays user-facing.)
