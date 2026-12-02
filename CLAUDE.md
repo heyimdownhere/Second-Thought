@@ -40,17 +40,30 @@ higher version than any before it, and this guarantees it.
 
 ## Workflows
 
-- `.github/workflows/ci.yml`: on PRs into `main` (and when called by
-  release). Runs `npm ci`, `npx playwright install --with-deps chromium`,
-  `npm run lint` (warnings are errors), `npm test`, `npm run build`. The
-  PR run's summary says which version merging will release. The zip is
-  under Artifacts.
+- `.github/workflows/ci.yml`: on PRs into `main`, manual runs, and when
+  called by release. Two jobs:
+  - **Lint, test, build**: `npm ci`, `npx playwright install --with-deps
+    chromium`, `npm run lint` (warnings are errors), `npm test`,
+    `npm run build`. The PR run's summary says which version merging will
+    release. The zip is under Artifacts.
+  - **Real Firefox** (`npm run test:firefox`): loads the built add-on into
+    real desktop Firefox and walks the main journey (see "Real Firefox
+    test" below). It's skipped when the Release workflow calls ci.yml (a
+    merged PR already passed it). Both jobs should be required checks.
 - `.github/workflows/release.yml`: on every push to `main`, or manual
-  **Run workflow**. Skips if the add-on paths match the latest tag.
-  Otherwise re-runs CI, picks the version, builds,
-  `gh release create vX.Y.Z --target <sha>` (this creates the tag), then
-  `web-ext sign --channel=listed` if the `AMO_JWT_ISSUER` /
-  `AMO_JWT_SECRET` secrets exist (they do; 1.0.2 was submitted this way).
+  **Run workflow**. `.github/scripts/release-plan.sh` picks one of:
+  - **release**: the add-on paths differ from the latest tag. Re-runs
+    CI, picks the version, builds, `gh release create vX.Y.Z --target
+    <sha>` (this creates the tag), then `web-ext sign --channel=listed`
+    if the `AMO_JWT_ISSUER` / `AMO_JWT_SECRET` secrets exist (they do).
+    After a successful submission it attaches `amo-submitted.txt` to the
+    GitHub Release.
+  - **store**: nothing new, but the latest release has no
+    `amo-submitted.txt` (the store step failed once). It resubmits just
+    that version. The store's "Version X already exists" counts as
+    submitted. Triggered by re-running the failed job or by the next
+    merge. v1.2.0 went through this path on its first run.
+  - **none**: nothing to do.
   The store step only submits: Mozilla reviews it, then emails the user.
 
 ## Limits of Claude cloud sessions on this repo
@@ -65,9 +78,11 @@ These were hit before, so don't retry them:
   github.com, not in the GitHub mobile app.
 - A direct push to `main` may also be blocked by the session's safety
   checks. Use a PR.
-- No Firefox here (Mozilla download hosts are blocked). Tests run in
-  Chromium; say so when reporting, and remind the user to try it in Firefox
-  with `npx web-ext run`.
+- No Firefox here (Mozilla download hosts are blocked), so the Real
+  Firefox test can only be run by CI: open the PR, push fixes, read the
+  job log with `gh api repos/.../actions/jobs/<id>/logs`. The other tests
+  run in Chromium. Say so when reporting, and remind the user to try
+  Android on a real phone: neither test covers Android-only behavior.
 
 ## Before opening a PR
 
@@ -75,6 +90,7 @@ These were hit before, so don't retry them:
 npm ci && npx playwright install chromium   # first time
 npm run lint      # must be 0 errors / 0 warnings / 0 notices
 npm test          # tests/*.test.js; all must pass
+npm run test:firefox   # real Firefox; needs Firefox installed (CI runs it)
 ```
 
 Add or update tests in `tests/` for behavior changes. When the UI changes,
@@ -118,7 +134,8 @@ options/options.*      settings page, also the toolbar popup
 icons/                 add-on icons (icon.svg is the source)
 store/                 screenshots for the AMO listing (not packaged)
 tools/                 store-screenshots.js: regenerates store/ (npm run screenshots)
-tests/                 automated tests (npm test; not packaged)
+tests/                 automated tests (npm test; not packaged);
+                       tests/firefox/smoke.js is the real-Firefox test
 .github/workflows/     ci.yml: checks every PR; release.yml: releases merges to main
 .github/scripts/       next-version.mjs: picks the next release version
 ```
@@ -127,7 +144,7 @@ The add-on is plain JS/HTML/CSS: no build step and no runtime dependencies. `pac
 
 ### How it works (short version)
 
-- **Permissions:** only `storage` and `scripting`. Site access is requested one site at a time when you add it (`*://*.site/*`), and given back when you remove it. The background script registers `content/pause.js` for each granted site at `document_start`, and re-syncs on startup, on install, and whenever the site list or permissions change. There's no `tabs` permission: Firefox only shows the add-on the addresses of tabs on your listed sites, so a tab whose address is hidden has left them.
+- **Permissions:** only `storage` and `scripting`. Site access is requested one site at a time when you add it (`*://*.site/*`), and given back when you remove it. The background script registers `content/pause.js` for each granted site at `document_start`, and re-syncs on startup, on install, and whenever the site list or permissions change. There's no `tabs` permission: Firefox only shows the add-on the addresses of tabs on your listed sites, so a tab whose address is hidden has left them. In settings, each site row shows its real state: **Active** (granted and the pause script is registered, checked with `scripting.getRegisteredContentScripts()`), **Starting…** (a sync is in flight), **Needs permission · tap to grant**, or **Not active · tap to fix** (granted but not registered even after a sync). If the scripting API can't be read, granted sites just show Active.
 - **Pause screen:** at `document_start` the script hides `<html>` with inline `!important` styles, so neither CSP nor site CSS can undo them. It pauses and mutes every `<video>`/`<audio>`, including ones inside shadow roots, then asks the background script whether this visit needs a pause. The overlay lives in a closed shadow root and is built without `innerHTML`.
 - **Visits:** in *every time* mode, Continue sets a per-tab pass (`allow:<tabId>` in `storage.session`), cleared when the tab leaves the site or closes. In *away* mode, `active:<site>` in `storage.local` is refreshed every 30 s and on visibility changes while a visible tab is on the site. Coming back with Back/Forward counts as a new visit.
 - **Restarting Firefox:** `storage.session` is cleared when Firefox quits, so reopened tabs ask again by default. At the start of each session the background notes which tabs are already open on a listed site (`restored:<tabId>`). With *Also ask after Firefox restarts* off, that lets their first load through.
@@ -151,6 +168,15 @@ npm run screenshots              # regenerates the store/ screenshots
 
 `npm test` runs `tests/*.test.js`. The integration test runs the real `background.js` in Node, with a fake `browser.*` API, wired to the real `content/pause.js` in Chromium pages. It covers the pause screen, countdown, media, visits, both modes, restarts, switching back, usage and private windows. The settings test drives `options/options.html`. Chromium stands in for Firefox, so still try changes in Firefox with `npx web-ext run`. Set `SCREENSHOT_DIR=some/folder` to also save screenshots.
 
+### Real Firefox test
+
+`npm run test:firefox` (`tests/firefox/smoke.js`, Selenium + geckodriver) packages the add-on like the release does, installs it as a temporary add-on in headless desktop Firefox, and walks the journey: add `127.0.0.1` in settings (permission granted through the real Add button, with `extensions.webextOptionalPermissionPrompts` off so there's no dialog) → the site shows **Active** → pause screen covers the page (closed shadow root, read through WebDriver's `getShadowRoot`) → Continue → reload doesn't pause → a fresh tab pauses and **Nope** leaves → the settings counters moved. Things it had to work around, in case they come back:
+- Firefox refuses WebDriver navigation to `moz-extension://` pages, so the settings page is opened from the privileged side (`gBrowser.addTrustedTab`), which needs geckodriver's `--allow-system-access` (via a `ServiceBuilder`; it can't be passed as a Firefox argument).
+- The add-on gets a fixed `moz-extension://` UUID through the `extensions.webextensions.uuids` pref.
+- `ShadowRoot.findElement` returns a plain promise: await it before using the element.
+
+It can't catch Android-only problems (desktop accepts what Android rejected in 1.0.2/1.0.3), so keep the faked-Android cases in `integration.test.js`.
+
 ### On an Android phone (USB)
 
 1. On the phone, turn on **Developer options → USB debugging**. In Firefox for Android, turn on **Settings → Remote debugging via USB**.
@@ -165,7 +191,7 @@ npm run screenshots              # regenerates the store/ screenshots
 
 ### Manual checklist
 
-1. Add `reddit.com` → permission prompt → open reddit.com → pause screen appears, the page isn't visible, Continue isn't shown.
+1. Add `reddit.com` → permission prompt → the row shows **Active** → open reddit.com → pause screen appears, the page isn't visible, Continue isn't shown.
 2. Switch to another tab mid-countdown, wait, come back → the number didn't move.
 3. Countdown ends → Continue fades in → tap it → page and any video/audio come back. Browsing within Reddit, or reloading, doesn't prompt again. A **new** tab on Reddit does.
 4. In that same tab, go to another site, then come back to Reddit → it prompts again.
@@ -177,6 +203,7 @@ npm run screenshots              # regenerates the store/ screenshots
 10. Switch **Theme** between Auto, Light and Dark → the settings page and the next pause screen follow it.
 11. Continue into Reddit and stay a minute → *Your usage* shows 1 visit and about 1m today. "Nope" doesn't add a visit but adds 1 *turned back*, and *saved* shows about 1m (one turn-back × a 1m average visit). Turn on *Show on the pause screen* → the next pause shows the visits and time.
 12. Switch **Pause screen size** between Small and Huge → the next pause screen follows it, and on old.reddit.com (no mobile viewport) it's as big as on www.reddit.com. Rotate the phone during a pause → it resizes and still fits.
+13. Deny the permission prompt for a site → its row says **Needs permission · tap to grant**; tapping it and allowing turns it **Active**. A row that says **Not active · tap to fix** means the permission is granted but the pause script isn't registered: tap it, and if it stays that way, that's a bug to chase.
 
 ## Releasing
 
@@ -203,7 +230,9 @@ The picked version is written into the built zip only, not committed back. So be
 
 **Releasing by hand:** usually not needed, because the next merge picks up anything unreleased. To run it anyway, use **Actions → Release → Run workflow** on `main`. That button is on desktop github.com only; the mobile app doesn't show it.
 
-**Branch protection** (once, in GitHub **Settings → Rules → Rulesets → New branch ruleset**): target the default branch, turn on **Restrict deletions**, **Block force pushes**, **Require a pull request before merging**, and **Require status checks to pass** with the check **Lint, test, build**. To have a PR merge by itself as soon as its checks pass, also turn on **Settings → General → Allow auto-merge**, then use **Enable auto-merge** on the PR.
+**If only the store step fails** (say Mozilla wants a new agreement accepted), the tag and GitHub Release already exist. Fix the cause, then re-run the failed job in the Actions page (or just merge the next change): the workflow sees the release has no `amo-submitted.txt` marker and retries only the store upload.
+
+**Branch protection** (once, in GitHub **Settings → Rules → Rulesets → New branch ruleset**): target the default branch, turn on **Restrict deletions**, **Block force pushes**, **Require a pull request before merging**, and **Require status checks to pass** with the checks **Lint, test, build** and **Real Firefox**. To have a PR merge by itself as soon as its checks pass, also turn on **Settings → General → Allow auto-merge**, then use **Enable auto-merge** on the PR.
 
 **One-time setup** (already done for this repo): generate API keys in the AMO Developer Hub under **Tools → Manage API Keys**, then add them in GitHub under **Settings → Secrets and variables → Actions** as `AMO_JWT_ISSUER` (the "JWT issuer") and `AMO_JWT_SECRET` (the "JWT secret"). Without them, releases still build and create the GitHub Release; upload its zip in the Developer Hub by hand.
 

@@ -81,6 +81,8 @@ const els = {
 
 let state = { ...DEFAULTS };
 let granted = new Set(); // sites whose host permission is granted
+let registered = null; // sites whose pause script is registered (null: can't tell)
+let starting = new Set(); // granted sites being (re)registered right now
 
 /* ---------- helpers ---------- */
 
@@ -181,10 +183,10 @@ function onAdd(e) {
   for (const s of covered) dropSiteData(s);
 
   Promise.all([saved, asked]).then(
-    ([, ok]) => {
+    async ([, ok]) => {
       if (ok) {
         granted.add(site);
-        askBackgroundToSync();
+        await activate(site);
       }
       renderSites();
       toast(ok ? `Added ${site}` : `${site} needs permission`);
@@ -194,24 +196,53 @@ function onAdd(e) {
 }
 
 // The background also re-syncs on the permission event, but Firefox for
-// Android doesn't reliably deliver it, so tell it directly too.
-function askBackgroundToSync() {
+// Android doesn't reliably deliver it, so tell it directly too. Resolves
+// once the background has finished (or can't be reached).
+async function askBackgroundToSync() {
   try {
-    browser.runtime.sendMessage({ type: "sync" }).catch(() => {});
+    await browser.runtime.sendMessage({ type: "sync" });
   } catch {
-    // runtime unavailable (tests); the permission event still covers it.
+    // runtime unavailable (tests) or background unreachable; the permission
+    // event and the background's own re-sync on wake-up still cover it.
   }
 }
 
+// Which sites really have their pause script registered right now.
+async function loadRegistered() {
+  try {
+    const scripts = await browser.scripting.getRegisteredContentScripts();
+    return new Set(
+      scripts.map((x) => x.id).filter((id) => id.startsWith("site:")).map((id) => id.slice("site:".length))
+    );
+  } catch {
+    return null; // can't tell, so don't show a worrying state
+  }
+}
+
+// Registers a granted site's pause script and shows "Starting…" meanwhile.
+async function activate(site) {
+  starting.add(site);
+  renderSites();
+  await askBackgroundToSync();
+  registered = await loadRegistered();
+  starting.delete(site);
+}
+
 function grant(site) {
-  browser.permissions.request({ origins: [patternFor(site)] }).then((ok) => {
+  browser.permissions.request({ origins: [patternFor(site)] }).then(async (ok) => {
     if (ok) {
       granted.add(site);
-      askBackgroundToSync();
+      await activate(site);
       renderSites();
       toast(`${site} is ready`);
     }
   });
+}
+
+async function fix(site) {
+  await activate(site);
+  renderSites();
+  toast(registered && !registered.has(site) ? "Still not active. Try removing the site and adding it again." : `${site} is active`);
 }
 
 function removeSite(site) {
@@ -234,7 +265,25 @@ async function refreshPermissions() {
     state.sites.map((s) => browser.permissions.contains({ origins: [patternFor(s)] }))
   );
   granted = new Set(state.sites.filter((_, i) => results[i]));
+  registered = await loadRegistered();
+  // Granted but not registered: give the background a moment to catch up
+  // (showing "Starting…") before calling it a problem.
+  const missing = registered ? state.sites.filter((s) => granted.has(s) && !registered.has(s)) : [];
+  if (missing.length) {
+    starting = new Set(missing);
+    renderSites();
+    await askBackgroundToSync();
+    registered = await loadRegistered();
+    starting = new Set();
+  }
   renderSites();
+}
+
+function statusChip(kind, label) {
+  const chip = document.createElement("span");
+  chip.className = `status ${kind}`;
+  chip.textContent = label;
+  return chip;
 }
 
 function renderSites() {
@@ -248,12 +297,26 @@ function renderSites() {
     name.textContent = site;
     main.append(name);
 
+    li.append(main);
+
+    // One of: needs permission, starting, not active, or active.
     if (!granted.has(site)) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "grant";
       btn.textContent = "Needs permission · tap to grant";
       btn.addEventListener("click", () => grant(site));
+      main.append(btn);
+    } else if (starting.has(site)) {
+      li.append(statusChip("starting", "Starting…"));
+    } else if (registered === null || registered.has(site)) {
+      li.append(statusChip("active", "Active"));
+    } else {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "grant";
+      btn.textContent = "Not active · tap to fix";
+      btn.addEventListener("click", () => fix(site));
       main.append(btn);
     }
 
@@ -264,7 +327,7 @@ function renderSites() {
     remove.setAttribute("aria-label", `Remove ${site}`);
     remove.addEventListener("click", () => removeSite(site));
 
-    li.append(main, remove);
+    li.append(remove);
     return li;
   });
   els.list.replaceChildren(...items);
