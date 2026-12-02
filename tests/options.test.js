@@ -20,7 +20,7 @@ const mock = ({ granted0 }) => {
   const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, day = `${month}-${pad(now.getDate())}`;
   const data = {
     sites: ["reddit.com", "youtube.com"], seconds: 10, mode: "every", awayMinutes: 15, turnedBack: 7,
-    stats: { day, dayVisits: 3, dayMs: 42 * 60_000, month, monthVisits: 41, monthMs: 320 * 60_000 },
+    stats: { day, dayVisits: 3, dayMs: 42 * 60_000, dayBack: 2, month, monthVisits: 41, monthMs: 320 * 60_000, monthBack: 10, allVisits: 41, allMs: 320 * 60_000 },
   };
   const granted = new Set(granted0);
   const L = { st: [], pa: [], pr: [] };
@@ -133,6 +133,12 @@ const mock = ({ granted0 }) => {
 
       // Usage
       ok((await p.textContent("#time-month")) === "5h 20m", "usage tiles show this month's time");
+      ok((await p.textContent("#back-day")) === "2" && (await p.textContent("#back-month")) === "10",
+        "usage tiles show turned back today and this month");
+      // Average visit = 320m / 41 ≈ 7.8m, so 2 × ≈ 15m and 10 × ≈ 1h 18m.
+      ok((await p.textContent("#saved-day")) === "15m" && (await p.textContent("#saved-month")) === "1h 18m",
+        "time saved = turned back × average visit");
+      ok((await p.textContent("#saved-note")).includes("average visit (7m)"), "note explains the estimate");
       await p.evaluate(() => browser.storage.local.set({ stats: { ...window.__data.stats, dayVisits: 4 } }));
       ok((await p.textContent("#visits-day")) === "4", "usage tiles update live");
     }

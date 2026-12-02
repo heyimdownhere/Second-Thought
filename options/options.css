@@ -412,6 +412,14 @@ input:focus-visible { outline: none; }
   font-variant-numeric: tabular-nums;
 }
 
+.tile .saved strong { color: var(--accent); }
+
+.saved-note {
+  margin: 8px 2px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
 .turned {
   margin: 14px 0 0;
   text-align: center;

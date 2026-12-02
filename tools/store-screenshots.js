@@ -13,7 +13,11 @@ const OUT = path.resolve(process.argv[2] || path.join(ROOT, "store"));
 const PHONE = { viewport: { width: 384, height: 832 }, deviceScaleFactor: 3.75, isMobile: true, hasTouch: true };
 const PAUSE_SRC = fs.readFileSync(path.join(ROOT, "content/pause.js"), "utf8");
 
-const USAGE = { dayVisits: 3, dayMs: 24 * 60_000, monthVisits: 41, monthMs: 372 * 60_000 };
+const USAGE = {
+  dayVisits: 3, dayMs: 24 * 60_000, dayBack: 4,
+  monthVisits: 41, monthMs: 372 * 60_000, monthBack: 37,
+  allVisits: 41, allMs: 372 * 60_000,
+};
 
 // Runs in the settings page before options.js.
 function settingsMock(usage) {
@@ -24,7 +28,7 @@ function settingsMock(usage) {
   const data = {
     sites: ["reddit.com", "youtube.com", "instagram.com"],
     seconds: 10, mode: "every", awayMinutes: 15, message: "Is this really needed?",
-    askOnRestore: true, askOnReturn: false, showStatsOnPause: true, theme: "auto", turnedBack: 18,
+    askOnRestore: true, askOnReturn: false, showStatsOnPause: true, theme: "auto", turnedBack: 52,
     stats: { day, month, ...usage },
   };
   const ev = () => ({ addListener() {} });

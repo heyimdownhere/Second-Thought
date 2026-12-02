@@ -477,6 +477,37 @@ body { background: hotpink; font: 40px serif; }</style></head>
     ok(JSON.stringify(B.storage.local.data.stats) === before, "9b private tab: no visit or time recorded");
   }
 
+  /* 9c. Turned back today / this month, and the all-time average */
+  {
+    const now = new Date(), pad = (n) => String(n).padStart(2, "0");
+    const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+    const day = `${month}-${pad(now.getDate())}`;
+    // Stats saved by 1.1.x: no back counts, no all-time totals.
+    const b = makeBg([], {
+      sites: ["reddit.test"],
+      stats: { day, dayVisits: 2, dayMs: 600_000, month, monthVisits: 4, monthMs: 1_200_000 },
+    });
+    const msg = (m, tab = { id: 1 }) => b.L.msg[0](m, { tab });
+    await msg({ type: "nope", close: false });
+    await msg({ type: "nope", close: false });
+    let st = b.browser.storage.local.data.stats;
+    ok(st.dayBack === 2 && st.monthBack === 2, "9c Nope counts turned back today and this month");
+    ok(b.browser.storage.local.data.turnedBack === 2, "9c all-time turned-back counter still counts");
+    ok(st.allVisits === 4 && st.allMs === 1_200_000, "9c all-time totals start from this month's (upgrade from 1.1.x)");
+    await msg({ type: "nope", close: false }, { id: 2, incognito: true });
+    ok(b.browser.storage.local.data.stats.dayBack === 2, "9c private window: Nope isn't counted");
+    await msg({ type: "continue", site: "reddit.test" });
+    await msg({ type: "active", site: "reddit.test", ms: 30_000 });
+    st = b.browser.storage.local.data.stats;
+    ok(st.allVisits === 5 && st.allMs === 1_230_000 && st.dayVisits === 3, "9c visits and time add to all-time totals");
+    // A new month resets the month (and day), but not the all-time totals.
+    b.browser.storage.local.data.stats = { ...st, day: "2000-01-01", month: "2000-01" };
+    await msg({ type: "nope", close: false });
+    st = b.browser.storage.local.data.stats;
+    ok(st.monthBack === 1 && st.dayBack === 1 && st.monthVisits === 0 && st.allVisits === 5,
+      "9c new month: day/month counts restart, all-time totals stay");
+  }
+
   /* 10. Usage on the pause screen (setting, off by default) */
   {
     const now = new Date(), pad = (n) => String(n).padStart(2, "0");

@@ -132,7 +132,7 @@ The add-on is plain JS/HTML/CSS: no build step and no runtime dependencies. `pac
 - **Visits:** in *every time* mode, Continue sets a per-tab pass (`allow:<tabId>` in `storage.session`), cleared when the tab leaves the site or closes. In *away* mode, `active:<site>` in `storage.local` is refreshed every 30 s and on visibility changes while a visible tab is on the site. Coming back with Back/Forward counts as a new visit.
 - **Restarting Firefox:** `storage.session` is cleared when Firefox quits, so reopened tabs ask again by default. At the start of each session the background notes which tabs are already open on a listed site (`restored:<tabId>`). With *Also ask after Firefox restarts* off, that lets their first load through.
 - **Switching back:** with *Also ask when I switch back* on, the page is hidden as soon as the tab is hidden, and checked again (`reason: "return"`) when it's visible.
-- **Usage:** `stats` in `storage.local` holds today's and this month's totals (local time) and resets itself when the day or month changes. Continue adds a visit. Each heartbeat reports how long the page was on screen since the last one. Counting stops while the tab is hidden or the pause screen is up, and slices over 45 s (sleep, frozen timers) are capped. Private windows aren't counted. Nothing leaves the device.
+- **Usage:** `stats` in `storage.local` holds today's and this month's totals (local time) and resets itself when the day or month changes. Continue adds a visit; Nope adds to `dayBack`/`monthBack` (the all-time `turnedBack` counter is separate). `allVisits`/`allMs` never reset; the settings page's "saved" = turned back × (`allMs` ÷ `allVisits`). Stats from before 1.2.0 have no all-time fields, so the first update seeds them from this month's. Each heartbeat reports how long the page was on screen since the last one. Counting stops while the tab is hidden or the pause screen is up, and slices over 45 s (sleep, frozen timers) are capped. Private windows aren't counted. Nothing leaves the device.
 - **Private windows:** nothing from a private tab is written to `storage.local`. Private tabs only get their in-memory pass in `storage.session`.
 
 ## Develop and test
@@ -175,7 +175,7 @@ npm run screenshots              # regenerates the store/ screenshots
 8. With Reddit open in a tab (in *every time* mode), quit Firefox and start it again → the reopened tab asks again. Turn off *Also ask after Firefox restarts* and repeat → it doesn't.
 9. Turn on *Also ask when I switch back*. Continue into Reddit, switch to another tab, then come back → the pause shows again. "Nope" closes the tab.
 10. Switch **Theme** between Auto, Light and Dark → the settings page and the next pause screen follow it.
-11. Continue into Reddit and stay a minute → *Your usage* shows 1 visit and about 1m today. "Nope" doesn't add a visit. Turn on *Show on the pause screen* → the next pause shows the same numbers.
+11. Continue into Reddit and stay a minute → *Your usage* shows 1 visit and about 1m today. "Nope" doesn't add a visit but adds 1 *turned back*, and *saved* shows about 1m (one turn-back × a 1m average visit). Turn on *Show on the pause screen* → the next pause shows the visits and time.
 12. Switch **Pause screen size** between Small and Huge → the next pause screen follows it, and on old.reddit.com (no mobile viewport) it's as big as on www.reddit.com. Rotate the phone during a pause → it resizes and still fits.
 
 ## Releasing
@@ -247,7 +247,7 @@ Reference for the listing on AMO (Developer Hub → your add-on → **Edit Produ
 > • whether it asks again when you switch back to the tab, or after Firefox restarts
 > • light or dark mode
 >
-> It also counts how many times you actually went in and how long you stayed, today and this month. Backing out doesn't count. You can show those numbers on the pause screen too, if you want the reminder.
+> It also counts how many times you actually went in and how long you stayed, today and this month, plus how often you backed out and roughly how much time that saved you. You can show your visits and time on the pause screen too, if you want the reminder.
 >
 > It doesn't collect anything. No account, no tracking, no ads. There are no permission warnings when you install it, and it can't see your tabs or your history: it only gets access to the sites you add. The only things it saves are your settings and the visit and time totals, and they stay in Firefox on your device. Nothing is saved from private windows.
 >
