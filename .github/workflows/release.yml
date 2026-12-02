@@ -1,11 +1,14 @@
 # Release: runs on every push to main (i.e. every merged PR), or by hand from
 # Actions → Release → Run workflow (desktop github.com only).
 #
-# It releases only if the add-on itself (manifest.json, background.js,
-# content/, options/, icons/) changed since the latest vX.Y.Z tag, so
-# docs/test/workflow-only merges release nothing, and add-on changes that
-# missed a release go out with the next merge.
+# .github/scripts/release-plan.sh decides what to do:
+#   release  the add-on (manifest.json, background.js, content/, options/,
+#            icons/) changed since the latest vX.Y.Z tag: full release
+#   store    nothing new, but the latest release never reached the store:
+#            resubmit just that version to addons.mozilla.org
+#   none     nothing to do (docs/test/workflow-only merges)
 #
+# A full release:
 # 1. Re-runs lint, tests and build (the CI workflow).
 # 2. Picks the version (.github/scripts/next-version.mjs): manifest.json's
 #    version if it's above the latest vX.Y.Z tag (a manual bump, e.g. 1.1.0),
@@ -13,6 +16,13 @@
 # 3. Builds with that version, tags the commit vX.Y.Z, publishes a GitHub
 #    Release with the zip, and submits it to addons.mozilla.org if the
 #    AMO_JWT_ISSUER / AMO_JWT_SECRET secrets are set.
+# 4. After a successful submission, attaches an amo-submitted.txt marker to
+#    the GitHub Release.
+#
+# If only the store step fails (say, Mozilla wants a new agreement accepted),
+# the tag and GitHub Release already exist but there's no marker. Re-running
+# the failed job (or the next merge to main) then retries only the store
+# upload. No manual upload needed.
 #
 # The picked version is stamped into the built manifest only; it isn't
 # committed back, because main only accepts changes through pull requests.
@@ -40,6 +50,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -50,39 +65,48 @@ jobs:
           node-version: lts/*
           cache: npm
 
-      - name: Anything to release?
-        id: already
-        run: |
-          latest=$(git tag --list 'v*' --sort=-v:refname | head -1)
-          if [ -z "$latest" ]; then
-            echo "No release tags yet; releasing."
-          elif git diff --quiet "$latest" HEAD -- \
-              manifest.json background.js content options icons; then
-            echo "::notice::The add-on hasn't changed since ${latest}; nothing to release."
-            echo "released=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Add-on changed since ${latest}:"
-            git diff --stat "$latest" HEAD -- manifest.json background.js content options icons
-          fi
+      - name: Decide what to do
+        id: plan
+        run: bash .github/scripts/release-plan.sh
 
       - name: Pick version
-        if: steps.already.outputs.released != 'true'
+        if: steps.plan.outputs.mode == 'release'
         id: version
         run: |
           node .github/scripts/next-version.mjs --write
           echo "Releasing v$(node -p "require('./manifest.json').version")" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Lint and build
-        if: steps.already.outputs.released != 'true'
+      # Store-only retry: the add-on files are the same as the tagged
+      # release's, so building from here with the tag's version number gives
+      # the same add-on.
+      - name: Use the released version
+        if: steps.plan.outputs.mode == 'store'
+        id: retry
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
         run: |
-          npm ci
+          node -e "
+            const fs = require('fs');
+            const m = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
+            m.version = process.env.TAG.replace(/^v/, '');
+            fs.writeFileSync('manifest.json', JSON.stringify(m, null, 2) + '\n');
+          "
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "Retrying the store upload for ${TAG}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install
+        if: steps.plan.outputs.mode != 'none'
+        run: npm ci
+
+      - name: Lint and build
+        if: steps.plan.outputs.mode == 'release'
+        run: |
           npm run lint
           npm run build
 
       - name: Tag and publish GitHub Release
-        if: steps.already.outputs.released != 'true'
+        if: steps.plan.outputs.mode == 'release'
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           gh release create "v${VERSION}" web-ext-artifacts/*.zip \
@@ -91,15 +115,35 @@ jobs:
             --generate-notes
 
       - name: Submit to addons.mozilla.org
-        if: steps.already.outputs.released != 'true'
-        env:
-          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
-          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        id: amo
+        if: steps.plan.outputs.mode == 'release' || steps.plan.outputs.mode == 'store'
         run: |
           if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
             echo "::notice::AMO API keys not set; skipping store submission."
             exit 0
           fi
           # Submits for review and returns; Mozilla emails you when it's live.
-          npx web-ext sign --channel=listed --approval-timeout=0 \
-            --api-key="$AMO_JWT_ISSUER" --api-secret="$AMO_JWT_SECRET"
+          set +e
+          out=$(npx web-ext sign --channel=listed --approval-timeout=0 \
+            --api-key="$AMO_JWT_ISSUER" --api-secret="$AMO_JWT_SECRET" 2>&1)
+          code=$?
+          set -e
+          echo "$out"
+          if [ "$code" -ne 0 ]; then
+            if echo "$out" | grep -qi "already exists"; then
+              # An earlier run already got this version in. Nothing to resubmit.
+              echo "::notice::The store already has this version."
+            else
+              echo "::error::The store upload failed. The tag and GitHub Release are fine; re-run the failed job to retry just the upload."
+              exit "$code"
+            fi
+          fi
+          echo "submitted=true" >> "$GITHUB_OUTPUT"
+
+      - name: Remember the submission
+        if: steps.amo.outputs.submitted == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version || steps.retry.outputs.version }}
+        run: |
+          echo "Submitted to addons.mozilla.org on $(date -u +%Y-%m-%dT%H:%M:%SZ)" > amo-submitted.txt
+          gh release upload "v${VERSION}" amo-submitted.txt --clobber
