@@ -72,7 +72,7 @@ async function main() {
   // 3. Firefox. With the optional-permission prompt switched off, asking for
   // a site's permission is granted without a dialog nobody could click.
   const options = new firefox.Options()
-    .addArguments("-headless")
+    .addArguments("-headless", "--remote-allow-system-access")
     .setPreference("extensions.webextensions.uuids", JSON.stringify({ [ADDON_ID]: UUID }))
     .setPreference("extensions.webextOptionalPermissionPrompts", false);
   if (process.env.FIREFOX_BIN) options.setBinary(process.env.FIREFOX_BIN);
@@ -94,6 +94,33 @@ async function main() {
     driver.executeScript("return document.documentElement.style.getPropertyValue('visibility') === 'hidden'");
   const shadow = async () => (await driver.findElement(By.css("second-thought"))).getShadowRoot();
   const text = async (css) => (await driver.findElement(By.css(css))).getText();
+
+  // Firefox won't let WebDriver navigate straight to the add-on's own
+  // moz-extension:// pages ("Navigation ... is not allowed in this context"),
+  // so open them the way the browser itself would: as a trusted tab, from the
+  // privileged ("chrome") side, then switch back to the page side.
+  async function openExtensionPage(url) {
+    const before = await driver.getAllWindowHandles();
+    await driver.setContext(firefox.Context.CHROME);
+    try {
+      await driver.executeScript(
+        `const url = arguments[0];
+         const tab = gBrowser.addTrustedTab
+           ? gBrowser.addTrustedTab(url)
+           : gBrowser.addTab(url, { triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal() });
+         gBrowser.selectedTab = tab;`,
+        url
+      );
+    } finally {
+      await driver.setContext(firefox.Context.CONTENT);
+    }
+    const handle = await waitFor(
+      async () => (await driver.getAllWindowHandles()).find((h) => !before.includes(h)),
+      10000,
+      "the settings tab to open"
+    );
+    await driver.switchTo().window(handle);
+  }
 
   // Opens the site and waits for the pause screen. The content script is
   // registered a moment after the permission is granted, so a page loaded
@@ -117,8 +144,8 @@ async function main() {
     log(`# Firefox ${version}`);
 
     await run("the add-on installs and its settings page opens", async () => {
-      await driver.installAddon(zip, true);
-      await driver.get(OPTIONS_URL);
+      await driver.installWebExtension(zip, { permanent: false }); // temporary: it's unsigned
+      await openExtensionPage(OPTIONS_URL);
       await waitFor(async () => (await driver.getTitle()) === "Second Thought", 10000, "the settings page");
     });
     const settingsTab = await driver.getWindowHandle();
@@ -194,8 +221,8 @@ async function main() {
     });
 
     await run("the settings page counted the visit and the turn back", async () => {
+      // The settings page updates its numbers live, so no reload is needed.
       await driver.switchTo().window(settingsTab);
-      await driver.navigate().refresh();
       await waitFor(async () => (await text("#visits-day")) === "1", 10000, "'1' visit today");
       await waitFor(async () => (await text("#back-day")) === "1", 10000, "'1' turned back today");
     });
