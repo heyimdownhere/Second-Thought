@@ -177,7 +177,10 @@ function onAdd(e) {
 
   Promise.all([saved, asked]).then(
     ([, ok]) => {
-      if (ok) granted.add(site);
+      if (ok) {
+        granted.add(site);
+        askBackgroundToSync();
+      }
       renderSites();
       toast(ok ? `Added ${site}` : `${site} needs permission`);
     },
@@ -185,10 +188,21 @@ function onAdd(e) {
   );
 }
 
+// The background also re-syncs on the permission event, but Firefox for
+// Android doesn't reliably deliver it, so tell it directly too.
+function askBackgroundToSync() {
+  try {
+    browser.runtime.sendMessage({ type: "sync" }).catch(() => {});
+  } catch {
+    // runtime unavailable (tests); the permission event still covers it.
+  }
+}
+
 function grant(site) {
   browser.permissions.request({ origins: [patternFor(site)] }).then((ok) => {
     if (ok) {
       granted.add(site);
+      askBackgroundToSync();
       renderSites();
       toast(`${site} is ready`);
     }

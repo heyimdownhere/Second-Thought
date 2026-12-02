@@ -20,7 +20,7 @@ const ok = (cond, name) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- fake browser for the background ---------- */
-function makeBg(openTabs = [], preset = {}, { android = false } = {}) {
+function makeBg(openTabs = [], preset = {}, { android = false, broken = [], granted: preGranted = [] } = {}) {
   const L = { msg: [], upd: [], rem: [], st: [], pa: [], pr: [], start: [], inst: [] };
   const ev = (arr) => ({ addListener: (f) => arr.push(f) });
   const area = (name) => {
@@ -46,7 +46,7 @@ function makeBg(openTabs = [], preset = {}, { android = false } = {}) {
       },
     };
   };
-  const granted = new Set();
+  const granted = new Set(preGranted);
   const registered = new Map();
   const closed = [];
   const browser = {
@@ -77,6 +77,12 @@ function makeBg(openTabs = [], preset = {}, { android = false } = {}) {
       onRemoved: ev(L.rem), remove: async (id) => closed.push(id), query: async () => openTabs },
     runtime: { onMessage: ev(L.msg), onStartup: ev(L.start), onInstalled: ev(L.inst), openOptionsPage() {} },
   };
+  // Events listed in `broken` throw when a listener is added (an API that's
+  // missing or behaves differently on some Firefox builds).
+  for (const name of broken) {
+    const [ns, ev] = name.split(".");
+    browser[ns][ev] = { addListener() { throw new Error(`${name} is not supported`); } };
+  }
   Object.assign(browser.storage.local.data, preset);
   const ctx = vm.createContext({ browser, console, URL, Date, Promise, setTimeout });
   vm.runInContext(fs.readFileSync(path.join(ROOT, "background.js"), "utf8"), ctx);
@@ -137,6 +143,31 @@ body { background: hotpink; font: 40px serif; }</style></head>
     await fire(droid.L.pa, { origins: ["*://*.reddit.test/*"] });
     await sleep(50);
     ok(droid.registered.has("site:reddit.test"), "android: granting a site registers its content script");
+  }
+
+  // Worse case: the permission and startup events throw when set up too.
+  // Every other listener must still be added, the settings page's "sync"
+  // message must register a newly granted site, and waking up must re-sync.
+  {
+    const broken = ["permissions.onAdded", "permissions.onRemoved", "runtime.onStartup"];
+    const b2 = makeBg([], {}, { android: true, broken });
+    ok(b2.L.msg.length === 1 && b2.L.st.length >= 1 && b2.L.inst.length === 1 && b2.L.rem.length === 1,
+      "broken events: message, storage, install and tab listeners still added");
+    await b2.browser.storage.local.set({ sites: ["reddit.test"] });
+    b2.granted.add("*://*.reddit.test/*"); // granted, but no permission event arrives
+    await b2.L.msg[0]({ type: "sync" }, {});
+    ok(b2.registered.has("site:reddit.test"), "broken events: 'sync' from settings registers the granted site");
+
+    const b3 = makeBg([], { sites: ["reddit.test"] }, { android: true, broken, granted: ["*://*.reddit.test/*"] });
+    await sleep(50);
+    ok(b3.registered.has("site:reddit.test"), "broken events: waking up registers granted sites on its own");
+
+    // Usage still records on Android: a visit on Continue, time on heartbeats.
+    await b3.L.msg[0]({ type: "continue", site: "reddit.test" }, { tab: { id: 7 } });
+    await b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 30_000 }, { tab: { id: 7 } });
+    const st3 = b3.browser.storage.local.data.stats || {};
+    ok(st3.dayVisits === 1 && st3.monthVisits === 1 && st3.dayMs === 30_000 && st3.monthMs === 30_000,
+      "android: Continue counts a visit and heartbeats count time (" + JSON.stringify(st3) + ")");
   }
 
   const browserApp = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
