@@ -281,7 +281,30 @@ async function closeTabSafely(tabId) {
 
 /* ---------- top-level event handlers ---------- */
 
-browser.runtime.onMessage.addListener((msg, sender) => {
+// Adds a listener without ever throwing. Firefox for Android rejects some
+// arguments (e.g. tabs.onUpdated's filter) and may lack some events. An
+// uncaught throw here would stop this script and skip every listener after
+// it, which is how 1.0.2 and 1.0.3 broke on Android (no pause screen, so no
+// visits or time either). So: try with the extra arguments, then without,
+// and otherwise log and carry on.
+function listen(event, name, fn, ...extra) {
+  try {
+    event.addListener(fn, ...extra);
+    return;
+  } catch (e) {
+    if (!extra.length) {
+      console.warn(`Second Thought: ${name} unavailable`, e);
+      return;
+    }
+  }
+  try {
+    event.addListener(fn);
+  } catch (e) {
+    console.warn(`Second Thought: ${name} unavailable`, e);
+  }
+}
+
+listen(browser.runtime.onMessage, "runtime.onMessage", (msg, sender) => {
   const tabId = sender.tab ? sender.tab.id : undefined;
   const priv = !!(sender.tab && sender.tab.incognito);
   switch (msg && msg.type) {
@@ -295,6 +318,10 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       return handleNope(tabId, !!msg.close, priv);
     case "close":
       return closeTabSafely(tabId);
+    case "sync":
+      // From the settings page right after a site is granted, in case the
+      // permission event doesn't arrive (Android).
+      return syncRegistrations();
   }
   return undefined;
 });
@@ -321,33 +348,33 @@ async function onTabUpdated(tabId, changeInfo, tab) {
   if (stale.length) await browser.storage.session.remove(stale);
 }
 
-// Firefox for Android rejects the filter argument ("Incorrect argument types
-// for tabs.onUpdated"). Uncaught, that error would stop this script here and
-// none of the listeners below would be added, so nothing would ever register
-// the pause script. Without the filter the handler sees more events, but it
-// only acts on URL and status changes anyway.
-try {
-  browser.tabs.onUpdated.addListener(onTabUpdated, { properties: ["url", "status"] });
-} catch {
-  browser.tabs.onUpdated.addListener(onTabUpdated);
-}
+// Without the filter the handler sees more events, but it only acts on URL
+// and status changes anyway (Firefox for Android rejects the filter).
+listen(browser.tabs && browser.tabs.onUpdated, "tabs.onUpdated", onTabUpdated, {
+  properties: ["url", "status"],
+});
 
-browser.tabs.onRemoved.addListener((tabId) => {
+listen(browser.tabs.onRemoved, "tabs.onRemoved", (tabId) => {
   browser.storage.session.remove([allowKey(tabId), restoredKey(tabId)]);
 });
 
-browser.storage.onChanged.addListener((changes, area) => {
+listen(browser.storage.onChanged, "storage.onChanged", (changes, area) => {
   if (area === "local" && changes.sites) syncRegistrations();
 });
 
-browser.permissions.onAdded.addListener(() => syncRegistrations());
-browser.permissions.onRemoved.addListener(() => syncRegistrations());
+listen(browser.permissions.onAdded, "permissions.onAdded", () => syncRegistrations());
+listen(browser.permissions.onRemoved, "permissions.onRemoved", () => syncRegistrations());
 
-browser.runtime.onStartup.addListener(() => syncRegistrations());
+listen(browser.runtime.onStartup, "runtime.onStartup", () => syncRegistrations());
 
-browser.runtime.onInstalled.addListener((details) => {
+listen(browser.runtime.onInstalled, "runtime.onInstalled", (details) => {
   syncRegistrations();
   if (details.reason === "install") {
     browser.runtime.openOptionsPage();
   }
 });
+
+// Re-check registrations whenever this page wakes up, not only on specific
+// events, so a missed event can't leave a granted site without its pause
+// screen. It's cheap and does nothing if everything already matches.
+syncRegistrations();
