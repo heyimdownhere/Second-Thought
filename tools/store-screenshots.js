@@ -45,6 +45,9 @@ function settingsMock(usage) {
       async contains() { return true; }, async request() { return true; }, async remove() { return true; },
       onAdded: ev(), onRemoved: ev(),
     },
+    // Every site's pause script is registered, so each row shows "Active".
+    scripting: { async getRegisteredContentScripts() { return data.sites.map((site) => ({ id: "site:" + site })); } },
+    runtime: { async sendMessage() {} },
   };
 }
 

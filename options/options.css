@@ -8,6 +8,7 @@
   --accent: #4b49c8;
   --accent-fg: #ffffff;
   --accent-soft: rgba(75, 73, 200, 0.12);
+  --ok: #1a7f37;
   --warn: #9a5b00;
   --warn-soft: rgba(214, 140, 20, 0.16);
   --error: #b3261e;
@@ -42,6 +43,7 @@
     --accent: #a6a4ff;
     --accent-fg: #15142a;
     --accent-soft: rgba(166, 164, 255, 0.16);
+    --ok: #4ac26b;
     --warn: #f2b85c;
     --warn-soft: rgba(242, 184, 92, 0.14);
     --error: #ffb4ab;
@@ -218,6 +220,27 @@ input:focus-visible { outline: none; }
   color: var(--warn);
   background: var(--warn-soft);
 }
+
+/* "● Active" / "Starting…" on the right of a site row. */
+.status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ok);
+}
+
+.status::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status.starting { color: var(--muted); }
 
 .remove {
   flex: none;

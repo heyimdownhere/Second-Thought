@@ -129,9 +129,9 @@ async function main() {
     await driver.switchTo().window(handle);
   }
 
-  // Opens the site and waits for the pause screen. The content script is
-  // registered a moment after the permission is granted, so a page loaded
-  // too early has no pause screen; reload until it shows up.
+  // Opens the site and waits for the pause screen. The settings page shows
+  // Active only once the script is registered, so the first try should work;
+  // reloading until it shows up just guards against a slow start.
   async function openSiteWithPause() {
     const end = Date.now() + 30000;
     while (Date.now() < end) {
@@ -157,15 +157,15 @@ async function main() {
     });
     const settingsTab = await driver.getWindowHandle();
 
-    await run("adding a site gets its permission granted", async () => {
+    await run("adding a site gets its permission granted and shows Active", async () => {
       await driver.findElement(By.id("site-input")).sendKeys(SITE);
       await driver.findElement(By.css("#add-form button[type=submit]")).click();
+      // "Active" only shows once the permission is granted AND the pause
+      // script is really registered (the settings page asks Firefox).
       await waitFor(
-        async () =>
-          (await driver.findElements(By.css("#site-list li"))).length === 1 &&
-          (await driver.findElements(By.css("#site-list .grant"))).length === 0,
+        async () => (await text("#site-list li .status.active")) === "Active",
         15000,
-        "the site to be listed without a 'needs permission' badge"
+        "the site to show Active (not 'Needs permission' or 'Not active')"
       );
     });
 

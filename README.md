@@ -38,7 +38,7 @@ That's it. Everything else is optional, and changes save as you make them.
 
 | Setting | What it does |
 |---|---|
-| **Sites** | Type `reddit.com` (or paste any URL) and tap **Add**. Firefox asks for permission for that one site. A site also covers its subdomains (`old.reddit.com`, `m.reddit.com`). Tap ✕ to remove a site. |
+| **Sites** | Type `reddit.com` (or paste any URL) and tap **Add**. Firefox asks for permission for that one site. A site also covers its subdomains (`old.reddit.com`, `m.reddit.com`). Each site shows **Active** when it's working, or **Needs permission · tap to grant** if you haven't allowed it yet. Tap ✕ to remove a site. |
 | **Wait time** | 5 / 10 / 30 / 60 seconds, or tap **Custom** and type any number. |
 | **Message** | Pick one of five messages, or choose **Write my own…** and type yours. |
 | **When to ask** | *Every time I open the site*: once you continue, that tab stays unlocked until it leaves the site. *Only if I've been away for N minutes*: no pause if you were on the site recently. |
@@ -56,6 +56,7 @@ That's it. Everything else is optional, and changes save as you make them.
 - **What about videos and sound?** Anything playing on the page is paused and muted until you tap Continue.
 - **Does "Nope" go back or close the tab?** If the tab has a previous page, it goes back. If you opened the site in a new tab, it closes the tab.
 - **Private windows:** Firefox only runs add-ons in private windows if you allow it (**Add-ons and themes → Second Thought → Run in Private Windows**). The pause screen works there, but nothing from private windows is saved, so it doesn't count toward your usage.
+- **How do I know it's working for a site?** Open the settings: the site's row says **Active**. If it says **Needs permission**, tap it and choose Allow. If it says **Not active · tap to fix**, tap it; if it still doesn't turn Active, please [open an issue](https://github.com/heyimdownhere/Second-Thought/issues).
 - **What counts as a visit?** Tapping Continue. Tapping "Nope" counts as turning back instead. Time is only counted while the site is on screen after you got in.
 - **How is "time saved" worked out?** Each time you turned back × your average visit length (all the time you've spent ÷ all your visits). It's an estimate, and it shows "—" until you've made your first visit.
 

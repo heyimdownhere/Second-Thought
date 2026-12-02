@@ -15,7 +15,7 @@ const ok = (cond, name) => {
 };
 
 // Runs in the page before options.js.
-const mock = ({ granted0 }) => {
+const mock = ({ granted0, registered0 = [], syncBroken = false }) => {
   const now = new Date(), pad = (n) => String(n).padStart(2, "0");
   const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, day = `${month}-${pad(now.getDate())}`;
   const data = {
@@ -23,6 +23,10 @@ const mock = ({ granted0 }) => {
     stats: { day, dayVisits: 3, dayMs: 42 * 60_000, dayBack: 2, month, monthVisits: 41, monthMs: 320 * 60_000, monthBack: 10, allVisits: 41, allMs: 320 * 60_000 },
   };
   const granted = new Set(granted0);
+  // Sites whose pause script is registered. The background registers a
+  // granted site when it gets the "sync" message, unless window.__syncBroken.
+  const registered = new Set(registered0);
+  window.__syncBroken = syncBroken;
   const L = { st: [], pa: [], pr: [] };
   const ev = (a) => ({ addListener: (f) => a.push(f) });
   window.__data = data;
@@ -46,6 +50,16 @@ const mock = ({ granted0 }) => {
       onAdded: ev(L.pa),
       onRemoved: ev(L.pr),
     },
+    scripting: {
+      async getRegisteredContentScripts() { return [...registered].map((site) => ({ id: "site:" + site })); },
+    },
+    runtime: {
+      async sendMessage(m) {
+        if (m && m.type === "sync" && !window.__syncBroken) {
+          for (const site of data.sites) if (granted.has(`*://*.${site}/*`)) registered.add(site);
+        }
+      },
+    },
   };
 };
 
@@ -56,7 +70,7 @@ const mock = ({ granted0 }) => {
     const ctx = await browser.newContext({ viewport: { width: 360, height: 820 }, deviceScaleFactor: 2, colorScheme });
     const p = await ctx.newPage();
     p.on("pageerror", (e) => ok(false, `no page errors (${e.message})`));
-    await p.addInitScript(mock, { granted0: ["*://*.reddit.com/*"] });
+    await p.addInitScript(mock, { granted0: ["*://*.reddit.com/*"], registered0: ["reddit.com"] });
     await p.goto(PAGE_URL);
     await p.waitForTimeout(300);
     const data = () => p.evaluate(() => window.__data);
@@ -64,10 +78,15 @@ const mock = ({ granted0 }) => {
     if (colorScheme === "light") {
       // Sites
       ok(await p.isVisible("text=Needs permission"), "site without permission shows 'needs permission'");
+      const row = (site) => p.locator("#site-list li", { hasText: site });
+      ok((await row("reddit.com").locator(".status.active").textContent()) === "Active", "a granted, registered site shows Active");
+      ok((await row("youtube.com").locator(".status").count()) === 0, "a site without permission doesn't show Active");
       await p.fill("#site-input", "https://www.Instagram.com/explore/");
       await p.press("#site-input", "Enter");
       await p.waitForTimeout(100);
       ok((await data()).sites.includes("instagram.com"), "loose URL is normalized to instagram.com");
+      await p.locator("#site-list li", { hasText: "instagram.com" }).locator(".status.active").waitFor({ timeout: 3000 });
+      ok(true, "a newly added site becomes Active once the background registers it");
       await p.fill("#site-input", "old.reddit.com");
       await p.press("#site-input", "Enter");
       ok((await p.textContent("#site-error")).includes("covered by reddit.com"), "subdomain of a listed site is rejected");
@@ -149,6 +168,44 @@ const mock = ({ granted0 }) => {
     }
     await ctx.close();
   }
+  // Granted but not registered, and the background can't fix it: the row says
+  // so and offers a fix; once the background works again, tapping it works.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 360, height: 820 } });
+    const p = await ctx.newPage();
+    p.on("pageerror", (e) => ok(false, `no page errors (${e.message})`));
+    await p.addInitScript(mock, {
+      granted0: ["*://*.reddit.com/*", "*://*.youtube.com/*"],
+      registered0: ["reddit.com"],
+      syncBroken: true,
+    });
+    await p.goto(PAGE_URL);
+    const yt = p.locator("#site-list li", { hasText: "youtube.com" });
+    await yt.locator(".grant").waitFor({ timeout: 3000 });
+    ok((await yt.locator(".grant").textContent()) === "Not active · tap to fix", "granted but unregistered: 'Not active · tap to fix'");
+    ok((await p.locator("#site-list li", { hasText: "reddit.com" }).locator(".status.active").count()) === 1, "other sites still show Active");
+    await yt.locator(".grant").click();
+    await p.waitForTimeout(200);
+    ok((await yt.locator(".grant").count()) === 1, "still broken: the fix button stays");
+    await p.evaluate(() => { window.__syncBroken = false; });
+    await yt.locator(".grant").click();
+    await yt.locator(".status.active").waitFor({ timeout: 3000 });
+    ok(true, "tapping the fix button activates the site once the background works");
+    await ctx.close();
+  }
+
+  // No scripting API at all (can't tell): granted sites just show Active.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 360, height: 820 } });
+    const p = await ctx.newPage();
+    await p.addInitScript(mock, { granted0: ["*://*.reddit.com/*", "*://*.youtube.com/*"] });
+    await p.addInitScript(() => { delete window.browser.scripting; });
+    await p.goto(PAGE_URL);
+    await p.locator("#site-list li", { hasText: "youtube.com" }).locator(".status.active").waitFor({ timeout: 3000 });
+    ok(true, "when registration can't be checked, granted sites show Active instead of an alarm");
+    await ctx.close();
+  }
+
   await browser.close();
   console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
   process.exit(failures ? 1 : 0);
