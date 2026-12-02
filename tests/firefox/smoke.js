@@ -183,10 +183,10 @@ async function main() {
       await openSiteWithPause();
       if (!(await pageHidden())) throw new Error("the page isn't hidden behind the pause screen");
       const root = await shadow();
-      const message = await root.findElement(By.css("h1")).getText();
+      const message = await (await root.findElement(By.css("h1"))).getText();
       if (message !== "Is this really needed?") throw new Error(`unexpected message: ${message}`);
-      if (!(await root.findElement(By.css(".nope")).isDisplayed())) throw new Error("'Nope' isn't showing");
-      if (await root.findElement(By.css(".continue")).isDisplayed()) throw new Error("'Continue' is showing too early");
+      if (!(await (await root.findElement(By.css(".nope"))).isDisplayed())) throw new Error("'Nope' isn't showing");
+      if (await (await root.findElement(By.css(".continue"))).isDisplayed()) throw new Error("'Continue' is showing too early");
     });
 
     await run("Continue appears after the countdown and lets you in", async () => {
@@ -213,7 +213,7 @@ async function main() {
       const freshTab = await driver.getWindowHandle();
       await openSiteWithPause();
       const root = await shadow();
-      await root.findElement(By.css(".nope")).click();
+      await (await root.findElement(By.css(".nope"))).click();
       // In a tab with nothing to go back to, Nope closes the tab; otherwise
       // it goes back. Either way the site is no longer showing.
       await waitFor(
