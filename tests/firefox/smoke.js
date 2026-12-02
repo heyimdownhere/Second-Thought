@@ -72,11 +72,18 @@ async function main() {
   // 3. Firefox. With the optional-permission prompt switched off, asking for
   // a site's permission is granted without a dialog nobody could click.
   const options = new firefox.Options()
-    .addArguments("-headless", "--remote-allow-system-access")
+    .addArguments("-headless")
     .setPreference("extensions.webextensions.uuids", JSON.stringify({ [ADDON_ID]: UUID }))
     .setPreference("extensions.webextOptionalPermissionPrompts", false);
   if (process.env.FIREFOX_BIN) options.setBinary(process.env.FIREFOX_BIN);
-  const driver = await new Builder().forBrowser("firefox").setFirefoxOptions(options).build();
+  // geckodriver's --allow-system-access (it can't be passed as a Firefox
+  // argument) is what lets openExtensionPage() use the "chrome" context.
+  const service = new firefox.ServiceBuilder().addArguments("--allow-system-access");
+  const driver = await new Builder()
+    .forBrowser("firefox")
+    .setFirefoxOptions(options)
+    .setFirefoxService(service)
+    .build();
 
   let failed = false;
   const run = async (name, fn) => {
