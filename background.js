@@ -7,7 +7,9 @@
  * in globals, because Firefox may unload this page at any time.
  *
  * storage.local:   sites, seconds, message, mode, awayMinutes, turnedBack,
- *                  stats ({ day, dayVisits, dayMs, month, monthVisits, monthMs }),
+ *                  stats ({ day, dayVisits, dayMs, dayBack,
+ *                           month, monthVisits, monthMs, monthBack,
+ *                           allVisits, allMs }),
  *                  "active:<site>" (last time a visible tab was on <site>)
  * Private windows: nothing from a private tab is ever written to
  * storage.local (Mozilla policy: private browsing data must not be stored).
@@ -154,7 +156,8 @@ async function takeRestoredMark(tabId) {
 
 // Totals across all listed sites, for today and this month (local time).
 // A visit is a tap on Continue ("Nope" doesn't count); time is on-screen
-// time after getting in.
+// time after getting in; "back" is a tap on Nope. allVisits/allMs never
+// reset: they give the average visit length behind "time saved".
 const pad = (n) => String(n).padStart(2, "0");
 const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 const dayKey = (d) => `${monthKey(d)}-${pad(d.getDate())}`;
@@ -162,18 +165,31 @@ const dayKey = (d) => `${monthKey(d)}-${pad(d.getDate())}`;
 // Updates are queued so concurrent reports from several tabs don't
 // overwrite each other.
 let statsQueue = Promise.resolve();
-function addStats(visits, ms) {
+function addStats(visits, ms, back = 0) {
   statsQueue = statsQueue
     .then(async () => {
       const { stats } = await browser.storage.local.get("stats");
       const now = new Date();
       const s = { ...(stats || {}) };
-      if (s.day !== dayKey(now)) Object.assign(s, { day: dayKey(now), dayVisits: 0, dayMs: 0 });
-      if (s.month !== monthKey(now)) Object.assign(s, { month: monthKey(now), monthVisits: 0, monthMs: 0 });
-      s.dayVisits += visits;
-      s.monthVisits += visits;
-      s.dayMs += ms;
-      s.monthMs += ms;
+      // Stats saved before 1.2.0 have no all-time totals: start them from
+      // this month's, the best data there is.
+      if (s.allVisits === undefined) {
+        const thisMonth = s.month === monthKey(now);
+        s.allVisits = thisMonth ? s.monthVisits || 0 : 0;
+        s.allMs = thisMonth ? s.monthMs || 0 : 0;
+      }
+      if (s.day !== dayKey(now)) Object.assign(s, { day: dayKey(now), dayVisits: 0, dayMs: 0, dayBack: 0 });
+      if (s.month !== monthKey(now)) {
+        Object.assign(s, { month: monthKey(now), monthVisits: 0, monthMs: 0, monthBack: 0 });
+      }
+      s.dayVisits = (s.dayVisits || 0) + visits;
+      s.monthVisits = (s.monthVisits || 0) + visits;
+      s.allVisits += visits;
+      s.dayMs = (s.dayMs || 0) + ms;
+      s.monthMs = (s.monthMs || 0) + ms;
+      s.allMs = (s.allMs || 0) + ms;
+      s.dayBack = (s.dayBack || 0) + back;
+      s.monthBack = (s.monthBack || 0) + back;
       await browser.storage.local.set({ stats: s });
     })
     .catch((e) => console.error("Second Thought: stats update failed", e));
@@ -190,8 +206,10 @@ async function usageNow() {
   return {
     dayVisits: today ? s.dayVisits || 0 : 0,
     dayMs: today ? s.dayMs || 0 : 0,
+    dayBack: today ? s.dayBack || 0 : 0,
     monthVisits: month ? s.monthVisits || 0 : 0,
     monthMs: month ? s.monthMs || 0 : 0,
+    monthBack: month ? s.monthBack || 0 : 0,
   };
 }
 
@@ -265,7 +283,10 @@ async function markActive(site, ms, priv) {
 async function handleNope(tabId, closeTab, priv) {
   if (!priv) {
     const { turnedBack } = await browser.storage.local.get({ turnedBack: 0 });
-    await browser.storage.local.set({ turnedBack: (Number(turnedBack) || 0) + 1 });
+    await Promise.all([
+      browser.storage.local.set({ turnedBack: (Number(turnedBack) || 0) + 1 }),
+      addStats(0, 0, 1),
+    ]);
   }
   if (closeTab) await closeTabSafely(tabId);
 }

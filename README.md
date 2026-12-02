@@ -46,7 +46,7 @@ That's it. Everything else is optional, and changes save as you make them.
 | **Also ask when I switch back** | Off (default). On: coming back to a site's tab (from another tab or app, or after locking the phone) asks again. In *away* mode it only asks if you were gone longer than your minutes. "Nope" on this pause closes the tab. |
 | **Theme** | *Auto* follows your system's light/dark setting. *Light* or *Dark* forces one for both the settings page and the pause screen. |
 | **Pause screen size** | *Small*, *Medium*, *Large* (default) or *Huge*. The pause screen scales to fit your screen at every size, and adjusts when you rotate your phone or resize the window. |
-| **Your usage** | Visits and time for today and this month, across all your sites. A visit counts only when you tap **Continue**; "Nope" doesn't count. Time counts only while a site's tab is on screen after you got in. |
+| **Your usage** | For today and this month, across all your sites: visits, time spent, how many times you turned back, and roughly how much time that saved you. A visit counts only when you tap **Continue**; "Nope" counts as turning back. Time counts only while a site's tab is on screen after you got in. |
 | **Show on the pause screen** | Off (default). On: the pause screen also shows today's and this month's visits and time, right above the buttons. |
 
 ## Good to know
@@ -56,7 +56,8 @@ That's it. Everything else is optional, and changes save as you make them.
 - **What about videos and sound?** Anything playing on the page is paused and muted until you tap Continue.
 - **Does "Nope" go back or close the tab?** If the tab has a previous page, it goes back. If you opened the site in a new tab, it closes the tab.
 - **Private windows:** Firefox only runs add-ons in private windows if you allow it (**Add-ons and themes → Second Thought → Run in Private Windows**). The pause screen works there, but nothing from private windows is saved, so it doesn't count toward your usage.
-- **What counts as a visit?** Tapping Continue. Turning back doesn't count. Time is only counted while the site is on screen after you got in.
+- **What counts as a visit?** Tapping Continue. Tapping "Nope" counts as turning back instead. Time is only counted while the site is on screen after you got in.
+- **How is "time saved" worked out?** Each time you turned back × your average visit length (all the time you've spent ÷ all your visits). It's an estimate, and it shows "—" until you've made your first visit.
 
 ## Privacy
 

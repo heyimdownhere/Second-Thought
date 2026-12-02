@@ -71,6 +71,11 @@ const els = {
   visitsMonthUnit: $("visits-month-unit"),
   timeDay: $("time-day"),
   timeMonth: $("time-month"),
+  backDay: $("back-day"),
+  backMonth: $("back-month"),
+  savedDay: $("saved-day"),
+  savedMonth: $("saved-month"),
+  savedNote: $("saved-note"),
   toast: $("toast"),
 };
 
@@ -445,6 +450,22 @@ function renderStats() {
   els.visitsMonthUnit.textContent = visitsMonth === 1 ? "visit" : "visits";
   els.timeDay.textContent = formatDuration(today ? s.dayMs || 0 : 0);
   els.timeMonth.textContent = formatDuration(month ? s.monthMs || 0 : 0);
+
+  // Time saved = times turned back × your average visit length. The
+  // average uses all-time totals; before 1.2.0 only this month's existed.
+  const backDay = today ? s.dayBack || 0 : 0;
+  const backMonth = month ? s.monthBack || 0 : 0;
+  els.backDay.textContent = String(backDay);
+  els.backMonth.textContent = String(backMonth);
+  const visits = s.allVisits ?? (month ? s.monthVisits || 0 : 0);
+  const spent = s.allMs ?? (month ? s.monthMs || 0 : 0);
+  const avg = visits > 0 ? spent / visits : null;
+  els.savedDay.textContent = avg === null ? "—" : formatDuration(backDay * avg);
+  els.savedMonth.textContent = avg === null ? "—" : formatDuration(backMonth * avg);
+  els.savedNote.textContent =
+    avg === null
+      ? "Time saved shows up after your first visit, once there's an average to go by."
+      : `Time saved is an estimate: each time you turned back × your average visit (${formatDuration(avg)}).`;
 }
 
 /* ---------- theme ---------- */
