@@ -153,6 +153,7 @@ content/pause.js       the pause screen: overlay, countdown, media pausing
 options/options.*      settings page, also the toolbar popup
 icons/                 add-on icons (icon.svg is the source)
 store/                 screenshots for the AMO listing (not packaged)
+docs/                  GitHub Pages site (index.html) and design work in docs/design/ (not packaged)
 tools/                 store-screenshots.js: regenerates store/ (npm run screenshots)
 tests/                 automated tests (npm test; not packaged);
                        tests/firefox/smoke.js is the real-Firefox test

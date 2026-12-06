@@ -2,6 +2,7 @@
 export default {
   ignoreFiles: [
     "store",
+    "docs",
     "tests",
     "tools",
     ".github",
