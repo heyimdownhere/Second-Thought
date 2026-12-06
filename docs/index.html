@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Second Thought</title>
+<meta name="description" content="A Firefox add-on that makes you pause before opening distracting sites.">
+<style>
+:root{--bg:#fbfaf7;--fg:#1d1d1f;--dim:#5f6268;--line:#e3e1dc;--card:#fff;--accent:#C2410C}
+@media (prefers-color-scheme:dark){:root{--bg:#121214;--fg:#f1f1f3;--dim:#a3a6ad;--line:#2a2b30;--card:#1b1c20}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:48px 20px 64px}
+header{display:flex;gap:18px;align-items:center;margin-bottom:8px}header img{width:64px;height:64px;border-radius:14px}
+h1{font-size:2.2rem;line-height:1.15;margin:0}h2{font-size:1.15rem;margin:40px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.tag{color:var(--dim);margin:6px 0 0}p{margin:10px 0}a{color:var(--accent)}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0 6px}.btns a{display:inline-block;padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);text-decoration:none;font-weight:600}
+.btns a.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+ul.links{list-style:none;padding:0;margin:0}ul.links li{padding:10px 0;border-bottom:1px solid var(--line)}ul.links li:last-child{border:0}
+ul.links b{display:block}ul.links span{color:var(--dim);font-size:.94rem}
+.shots{display:flex;gap:12px;overflow-x:auto;padding:6px 0}.shots img{height:380px;border-radius:12px;border:1px solid var(--line)}
+ul.feat{padding-left:20px}footer{margin-top:48px;color:var(--dim);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<header><img src="https://raw.githubusercontent.com/heyimdownhere/Second-Thought/main/icons/icon-128.png" alt=""><div><h1>Second Thought</h1><p class="tag">A Firefox add-on that makes you pause before opening distracting sites.</p></div></header>
+<div class="btns"><a class="primary" href="https://addons.mozilla.org/firefox/addon/second-thoughts/">Add to Firefox</a><a class="" href="https://github.com/heyimdownhere/Second-Thought#readme">README</a><a class="" href="https://github.com/heyimdownhere/Second-Thought/releases">Releases</a></div>
+<p>Open a site from your list and a calm, full-screen pause screen covers it, with your message and a short countdown. <b>Nope, take me back</b> works right away. <b>Continue</b> only appears once the countdown ends, and the countdown only runs while you're actually looking at the tab.</p><p>Works on Firefox for desktop (140+) and Firefox for Android (142+). No accounts, no tracking, nothing leaves your browser, and no permission warnings at install.</p>
+<div class="shots"><img src="https://raw.githubusercontent.com/heyimdownhere/Second-Thought/main/store/pause-phone-light.png" alt="Pause screen, light" loading="lazy"><img src="https://raw.githubusercontent.com/heyimdownhere/Second-Thought/main/store/pause-phone-dark.png" alt="Pause screen, dark" loading="lazy"><img src="https://raw.githubusercontent.com/heyimdownhere/Second-Thought/main/store/settings-phone-dark.png" alt="Settings, dark" loading="lazy"></div>
+<h2>What it does</h2>
+<ul class="feat"><li><b>Your list of sites</b>, each covering its subdomains, with permission asked one site at a time.</li><li><b>Wait time</b> of 5, 10, 30 or 60 seconds, or any number you like.</li><li><b>Your message</b>: pick one of five or write your own.</li><li><b>When to ask</b>: every time, or only after you've been away for a while; optionally after restarts and when you switch back.</li><li><b>Usage</b>: how often you turned back today and this month, and an estimate of time saved.</li><li><b>Private</b>: no data collection, nothing saved from private windows.</li></ul>
+<h2>Docs</h2>
+<ul class="links"><li><b><a href="https://github.com/heyimdownhere/Second-Thought/blob/main/README.md">README</a></b><span>Using it, settings, privacy and how it&#x27;s built.</span></li><li><b><a href="https://github.com/heyimdownhere/Second-Thought/blob/main/CLAUDE.md">Project notes</a></b><span>How releases and versioning work, and what&#x27;s still open.</span></li><li><b><a href="GH#privacy">Privacy</a></b><span>What it saves on your device, and what it never saves.</span></li></ul>
+<h2>Design work</h2>
+<p>Mockups made while designing the Second Thought app. The source of each design is in the repo; the claude.ai links open the live canvas and only work for the owner.</p>
+<ul class="links"><li><b><a href="https://github.com/heyimdownhere/Second-Thought/tree/main/docs/design/icons">Icon concepts</a></b><span>Hourglass, pause, countdown ring and other toolbar icon ideas, shown at 16–128 px. <a href="https://claude.ai/artifact/HiVyHVQiMdEqocKa9rvUDG">Live canvas</a> (owner only)</span></li></ul>
+<footer>Second Thought · <a href="https://github.com/heyimdownhere/Second-Thought">Source on GitHub</a></footer>
+</main>
+</body>
+</html>

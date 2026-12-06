@@ -16,6 +16,8 @@ Works on **Firefox for Android** (142+) and **Firefox for desktop** (140+).
   <img src="store/settings-phone-dark.png" width="220" alt="Settings page in dark mode: sites, wait time, message and when-to-ask options">
 </p>
 
+**Website:** [heyimdownhere.github.io/Second-Thought/](https://heyimdownhere.github.io/Second-Thought/): an overview with links to the docs and design work.
+
 ## Get it
 
 Install it from **[addons.mozilla.org](https://addons.mozilla.org/firefox/addon/second-thoughts/)**:
