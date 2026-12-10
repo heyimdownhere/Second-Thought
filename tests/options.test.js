@@ -44,7 +44,8 @@ const mock = ({ granted0, registered0 = [], syncBroken = false }) => {
       onChanged: ev(L.st),
     },
     permissions: {
-      async contains({ origins }) { return origins.every((o) => granted.has(o)); },
+      async contains({ origins }) { (window.__asked = window.__asked || []).push(...origins); return origins.every((o) => granted.has(o) || granted.has("*://*/*")); },
+      async getAll() { return { permissions: ["storage", "scripting"], origins: [...granted] }; },
       async request({ origins }) { origins.forEach((o) => granted.add(o)); L.pa.forEach((f) => f()); return true; },
       async remove({ origins }) { origins.forEach((o) => granted.delete(o)); return true; },
       onAdded: ev(L.pa),
@@ -63,6 +64,24 @@ const mock = ({ granted0, registered0 = [], syncBroken = false }) => {
   };
 };
 
+// Runs in the page before options.js: records what the site list showed at
+// any moment while the page was loading.
+const watchFirstDraw = () => {
+  const seen = (window.__seen = { redditNeedsPermission: false, emptyShown: false, firstListSize: null });
+  new MutationObserver(() => {
+    const list = document.getElementById("site-list");
+    const empty = document.getElementById("sites-empty");
+    if (empty && !empty.hidden && empty.isConnected && list && list.children.length === 0 && window.__data.sites.length) {
+      // Only counts once the page is drawn (the <p> is parsed hidden).
+      seen.emptyShown = true;
+    }
+    if (list && list.children.length && seen.firstListSize === null) seen.firstListSize = list.children.length;
+    for (const li of (list && list.children) || []) {
+      if (li.textContent.includes("reddit.com") && li.textContent.includes("Needs permission")) seen.redditNeedsPermission = true;
+    }
+  }).observe(document, { childList: true, subtree: true, attributes: true });
+};
+
 (async () => {
   console.log("# settings page");
   const browser = await chromium.launch();
@@ -71,11 +90,19 @@ const mock = ({ granted0, registered0 = [], syncBroken = false }) => {
     const p = await ctx.newPage();
     p.on("pageerror", (e) => ok(false, `no page errors (${e.message})`));
     await p.addInitScript(mock, { granted0: ["*://*.reddit.com/*"], registered0: ["reddit.com"] });
+    await p.addInitScript(watchFirstDraw);
     await p.goto(PAGE_URL);
     await p.waitForTimeout(300);
     const data = () => p.evaluate(() => window.__data);
 
     if (colorScheme === "light") {
+      // First draw: no flicker while settings and permissions load.
+      const seen = await p.evaluate(() => window.__seen);
+      ok(!seen.redditNeedsPermission, "a granted site never flashes 'Needs permission' while loading");
+      ok(!seen.emptyShown, "the empty-list text never flashes when sites exist");
+      ok(seen.firstListSize === 2, "the whole list appears at once (first draw had " + seen.firstListSize + " rows)");
+      ok(!(await p.evaluate(() => window.__asked || [])).includes("*://*.reddit.com/*"),
+        "a granted site's permission comes from getAll(), not a call of its own");
       // Sites
       ok(await p.isVisible("text=Needs permission"), "site without permission shows 'needs permission'");
       const row = (site) => p.locator("#site-list li", { hasText: site });
@@ -203,6 +230,39 @@ const mock = ({ granted0, registered0 = [], syncBroken = false }) => {
     await p.goto(PAGE_URL);
     await p.locator("#site-list li", { hasText: "youtube.com" }).locator(".status.active").waitFor({ timeout: 3000 });
     ok(true, "when registration can't be checked, granted sites show Active instead of an alarm");
+    await ctx.close();
+  }
+
+  // No permissions.getAll(), or a broad grant that covers every site: each
+  // site is then checked on its own, and granted sites still show Active.
+  for (const [name, opts, init] of [
+    ["without getAll", { granted0: ["*://*.reddit.com/*", "*://*.youtube.com/*"], registered0: ["reddit.com", "youtube.com"] },
+      () => { delete window.browser.permissions.getAll; }],
+    ["with an all-sites grant", { granted0: ["*://*/*"], registered0: ["reddit.com", "youtube.com"] }, () => {}],
+  ]) {
+    const ctx = await browser.newContext({ viewport: { width: 360, height: 820 } });
+    const p = await ctx.newPage();
+    p.on("pageerror", (e) => ok(false, `no page errors (${e.message})`));
+    await p.addInitScript(mock, opts);
+    await p.addInitScript(init);
+    await p.addInitScript(watchFirstDraw);
+    await p.goto(PAGE_URL);
+    await p.locator("#site-list li", { hasText: "youtube.com" }).locator(".status.active").waitFor({ timeout: 3000 });
+    ok((await p.locator("#site-list .status.active").count()) === 2, `${name}: granted sites show Active`);
+    ok(!(await p.evaluate(() => window.__seen.redditNeedsPermission)), `${name}: no 'Needs permission' flash`);
+    await ctx.close();
+  }
+
+  // An empty list shows the hint and focuses the field.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 360, height: 820 } });
+    const p = await ctx.newPage();
+    await p.addInitScript(mock, { granted0: [] });
+    await p.addInitScript(() => { window.__data.sites = []; });
+    await p.goto(PAGE_URL);
+    await p.waitForTimeout(200);
+    ok(await p.isVisible("#sites-empty"), "no sites: the empty-list hint shows");
+    ok(await p.evaluate(() => document.activeElement.id === "site-input"), "no sites: the site field is focused");
     await ctx.close();
   }
 

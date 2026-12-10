@@ -260,15 +260,37 @@ function dropSiteData(site) {
   granted.delete(site);
 }
 
-async function refreshPermissions() {
+// Every host permission granted to the add-on, in one call.
+async function grantedOrigins() {
+  try {
+    return new Set((await browser.permissions.getAll()).origins || []);
+  } catch {
+    return new Set(); // getAll unavailable: loadGranted asks site by site
+  }
+}
+
+// Which of `sites` have their host permission. One permissions.getAll()
+// covers the usual case; a site whose exact pattern isn't in it (say Firefox
+// lists it another way, or a broader grant covers it) is asked about on its own.
+async function loadGranted(sites, origins) {
+  origins = await (origins || grantedOrigins());
+  const unsure = sites.filter((s) => !origins.has(patternFor(s)));
   const results = await Promise.all(
-    state.sites.map((s) => browser.permissions.contains({ origins: [patternFor(s)] }))
+    unsure.map((s) => browser.permissions.contains({ origins: [patternFor(s)] }).catch(() => false))
   );
-  granted = new Set(state.sites.filter((_, i) => results[i]));
-  registered = await loadRegistered();
-  // Granted but not registered: give the background a moment to catch up
-  // (showing "Starting…") before calling it a problem.
-  const missing = registered ? state.sites.filter((s) => granted.has(s) && !registered.has(s)) : [];
+  const extra = new Set(unsure.filter((_, i) => results[i]));
+  return new Set(sites.filter((s) => origins.has(patternFor(s)) || extra.has(s)));
+}
+
+// Granted but not registered: the background may just be catching up, so
+// those rows say "Starting…" until it has had a chance to register them.
+function missingSites() {
+  return registered ? state.sites.filter((s) => granted.has(s) && !registered.has(s)) : [];
+}
+
+// Asks the background to register the missing sites, then shows the result.
+async function settleMissing() {
+  const missing = missingSites();
   if (missing.length) {
     starting = new Set(missing);
     renderSites();
@@ -277,6 +299,11 @@ async function refreshPermissions() {
     starting = new Set();
   }
   renderSites();
+}
+
+async function refreshPermissions() {
+  [granted, registered] = await Promise.all([loadGranted(state.sites), loadRegistered()]);
+  await settleMissing();
 }
 
 function statusChip(kind, label) {
@@ -604,9 +631,20 @@ els.form.addEventListener("submit", onAdd);
 els.siteInput.addEventListener("input", () => showSiteError(""));
 
 (async function init() {
-  state = { ...DEFAULTS, ...(await browser.storage.local.get(DEFAULTS)) };
+  // Settings, permissions and registrations are all read before the first
+  // draw, so a granted site never flashes "Needs permission" and the list
+  // doesn't jump once they arrive.
+  const [stored, origins, reg] = await Promise.all([
+    browser.storage.local.get(DEFAULTS),
+    grantedOrigins(),
+    loadRegistered(),
+  ]);
+  state = { ...DEFAULTS, ...stored };
   if (!Array.isArray(state.sites)) state.sites = [];
+  granted = await loadGranted(state.sites, origins);
+  registered = reg;
+  starting = new Set(missingSites());
   renderAll();
-  await refreshPermissions();
   if (!state.sites.length) els.siteInput.focus();
+  await settleMissing();
 })();
