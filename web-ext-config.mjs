@@ -5,6 +5,7 @@ export default {
     "docs",
     "tests",
     "tools",
+    "web-ext-artifacts",
     ".github",
     "README.md",
     "CLAUDE.md",

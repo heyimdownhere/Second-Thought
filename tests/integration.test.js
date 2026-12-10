@@ -20,20 +20,24 @@ const ok = (cond, name) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- fake browser for the background ---------- */
-function makeBg(openTabs = [], preset = {}, { android = false, broken = [], granted: preGranted = [] } = {}) {
+function makeBg(openTabs = [], preset = {}, { android = false, broken = [], granted: preGranted = [], noGetAll = false } = {}) {
   const L = { msg: [], upd: [], rem: [], st: [], pa: [], pr: [], start: [], inst: [] };
   const ev = (arr) => ({ addListener: (f) => arr.push(f) });
   const area = (name) => {
     const data = {};
+    const calls = { get: 0, set: 0, remove: 0 };
     return {
       data,
+      calls,
       async get(k) {
+        calls.get++;
         if (k == null) return { ...data };
         if (typeof k === "string") return k in data ? { [k]: data[k] } : {};
         if (Array.isArray(k)) return Object.fromEntries(k.filter((x) => x in data).map((x) => [x, data[x]]));
         return Object.fromEntries(Object.entries(k).map(([x, d]) => [x, x in data ? data[x] : d]));
       },
       async set(o) {
+        calls.set++;
         const changes = {};
         for (const [k, v] of Object.entries(o)) {
           changes[k] = { oldValue: data[k], newValue: v };
@@ -42,17 +46,23 @@ function makeBg(openTabs = [], preset = {}, { android = false, broken = [], gran
         L.st.forEach((f) => f(changes, name));
       },
       async remove(k) {
+        calls.remove++;
         for (const x of [].concat(k)) delete data[x];
       },
     };
   };
   const granted = new Set(preGranted);
+  const containsCalls = []; // origins asked about one by one
   const registered = new Map();
   const closed = [];
   const browser = {
     storage: { local: area("local"), session: area("session"), onChanged: ev(L.st) },
     permissions: {
-      contains: async ({ origins }) => origins.every((o) => granted.has(o)),
+      contains: async ({ origins }) => {
+        containsCalls.push(...origins);
+        return origins.every((o) => granted.has(o) || granted.has("*://*/*"));
+      },
+      getAll: noGetAll ? undefined : async () => ({ permissions: ["storage", "scripting"], origins: [...granted] }),
       onAdded: ev(L.pa),
       onRemoved: ev(L.pr),
     },
@@ -86,7 +96,7 @@ function makeBg(openTabs = [], preset = {}, { android = false, broken = [], gran
   Object.assign(browser.storage.local.data, preset);
   const ctx = vm.createContext({ browser, console, URL, Date, Promise, setTimeout });
   vm.runInContext(fs.readFileSync(path.join(ROOT, "background.js"), "utf8"), ctx);
-  return { browser, L, granted, registered, closed };
+  return { browser, L, granted, registered, closed, containsCalls };
 }
 
 /* ---------- a tiny wav so <audio> has something to play ---------- */
@@ -131,6 +141,25 @@ body { background: hotpink; font: 40px serif; }</style></head>
   const reg = bg.registered.get("site:reddit.test");
   ok(reg.runAt === "document_start" && reg.matches[0] === "*://*.reddit.test/*", "document_start + subdomain pattern");
 
+  // Waking up checks permissions with one getAll(), not a call per site;
+  // without getAll, or with a broad grant, each site is still checked.
+  {
+    const many = ["a.test", "b.test", "c.test", "d.test"];
+    const w = makeBg([], { sites: many }, { granted: ["*://*.a.test/*", "*://*.b.test/*", "*://*.c.test/*"] });
+    await sleep(50);
+    ok(["a.test", "b.test", "c.test"].every((x) => w.registered.has("site:" + x)) && !w.registered.has("site:d.test"),
+      "wake: granted sites registered, ungranted one not");
+    ok(w.containsCalls.length === 1 && w.containsCalls[0] === "*://*.d.test/*",
+      "wake: granted sites come from getAll(), only the unlisted one is asked about (" + w.containsCalls + ")");
+    const n = makeBg([], { sites: many }, { noGetAll: true, granted: ["*://*.a.test/*", "*://*.d.test/*"] });
+    await sleep(50);
+    ok(n.registered.has("site:a.test") && n.registered.has("site:d.test") && n.registered.size === 2,
+      "wake without getAll: each site is checked on its own");
+    const all = makeBg([], { sites: many }, { granted: ["*://*/*"] });
+    await sleep(50);
+    ok(all.registered.size === 4, "wake with an all-sites grant: every site is registered");
+  }
+
   // Firefox for Android: the rejected tabs.onUpdated filter must not stop the
   // rest of background.js from adding its listeners.
   {
@@ -168,6 +197,22 @@ body { background: hotpink; font: 40px serif; }</style></head>
     const st3 = b3.browser.storage.local.data.stats || {};
     ok(st3.dayVisits === 1 && st3.monthVisits === 1 && st3.dayMs === 30_000 && st3.monthMs === 30_000,
       "android: Continue counts a visit and heartbeats count time (" + JSON.stringify(st3) + ")");
+
+    // A heartbeat writes its time and "last active" together, in one call.
+    const local = b3.browser.storage.local;
+    local.data["active:reddit.test"] = 0;
+    let sets = local.calls.set;
+    await b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 10_000 }, { tab: { id: 7 } });
+    ok(local.calls.set - sets === 1 && local.data.stats.dayMs === 40_000 && Date.now() - local.data["active:reddit.test"] < 1000,
+      "heartbeat: time and last-active saved in one write");
+    local.data["active:reddit.test"] = 0;
+    sets = local.calls.set;
+    await b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 0 }, { tab: { id: 7 } });
+    ok(local.calls.set - sets === 1 && local.data.stats.dayMs === 40_000 && Date.now() - local.data["active:reddit.test"] < 1000,
+      "heartbeat with no time: last-active still saved");
+    // Heartbeats from several tabs at once all add up.
+    await Promise.all([1, 2, 3, 4].map((id) => b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 1000 }, { tab: { id } })));
+    ok(local.data.stats.dayMs === 44_000, "heartbeats at the same time all count (" + local.data.stats.dayMs + ")");
   }
 
   const browserApp = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
@@ -249,6 +294,30 @@ body { background: hotpink; font: 40px serif; }</style></head>
   ok(a1.aPaused && a1.aMuted, "1 light-DOM media paused + muted");
   ok(a1.iPaused && a1.iMuted, "1 shadow-DOM media paused + muted (" + JSON.stringify(a1) + ")");
   await shot(t1, "overlay-light.png");
+  // Play events don't leave a shadow root: its own listener must catch them,
+  // well before the next (slower) walk for shadow roots.
+  const replay = await t1.evaluate(async () => {
+    const i = window.__inner;
+    i.muted = false;
+    await i.play().catch(() => {});
+    await new Promise((r) => setTimeout(r, 60));
+    return { paused: i.paused, muted: i.muted };
+  });
+  ok(replay.paused && replay.muted, "1 shadow-DOM media that starts again is held at once (" + JSON.stringify(replay) + ")");
+  // A player added later inside a new shadow root is found by the next walk.
+  await t1.evaluate(() => {
+    const host = document.createElement("div");
+    host.style.cssText = "display: block !important";
+    document.body.appendChild(host);
+    const v = document.createElement("audio");
+    v.src = "/a.wav"; v.loop = true;
+    host.attachShadow({ mode: "open" }).appendChild(v);
+    window.__late = v;
+    v.play().catch(() => {});
+  });
+  await sleep(1400);
+  const late = await t1.evaluate(() => ({ paused: window.__late.paused, muted: window.__late.muted }));
+  ok(late.paused && late.muted, "1 media in a shadow root added later is held (" + JSON.stringify(late) + ")");
 
   /* 2. countdown pauses when hidden */
   await t1.evaluate(() => window.__setVis("hidden"));
@@ -269,6 +338,14 @@ body { background: hotpink; font: 40px serif; }</style></head>
   ok(await t1.evaluate(() => document.documentElement.style.getPropertyValue("visibility") === ""), "3 page visible again");
   const a3 = await audioState(t1);
   ok(!a3.aPaused && !a3.aMuted && !a3.iPaused && !a3.iMuted, "3 media resumed + unmuted (" + JSON.stringify(a3) + ")");
+  const free = await t1.evaluate(async () => {
+    const i = window.__inner;
+    i.pause();
+    await i.play().catch(() => {});
+    await new Promise((r) => setTimeout(r, 60));
+    return !i.paused;
+  });
+  ok(free, "3 after Continue, shadow-DOM media can play again (listeners removed)");
   ok(B.storage.session.data["allow:1"] === "reddit.test", "3 allowance stored for tab");
 
   await t1.reload();
@@ -368,6 +445,43 @@ body { background: hotpink; font: 40px serif; }</style></head>
     ok((await check(53, "reddit.test")).prompt === true, "7 restore OFF: reopened tab that left and came back prompts");
   }
 
+  /* 7b. A check reads each storage area once */
+  {
+    const now = new Date(), pad = (n) => String(n).padStart(2, "0");
+    const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+    const tabs = [{ id: 70, url: "https://www.reddit.test/" }];
+    const b = makeBg(tabs, {
+      sites: ["reddit.test"], showStatsOnPause: true, mode: "away", awayMinutes: 1,
+      "active:reddit.test": Date.now() - 90_000,
+      stats: { day: `${month}-${pad(now.getDate())}`, dayVisits: 2, dayMs: 60_000, month, monthVisits: 5, monthMs: 300_000 },
+    });
+    await sleep(20);
+    const { local, session } = b.browser.storage;
+    const count = () => ({ lg: local.calls.get, sg: session.calls.get, sr: session.calls.remove });
+    const check = (id, host = "www.reddit.test", reason) =>
+      b.L.msg[0]({ type: "check", host, reason }, { tab: { id } });
+
+    let c0 = count();
+    let r = await check(71);
+    let c1 = count();
+    ok(r.prompt === true && r.usage && r.usage.dayVisits === 2 && r.usage.monthVisits === 5,
+      "7b away: gone too long prompts, with usage");
+    ok(c1.lg - c0.lg === 1 && c1.sg - c0.sg === 1, `7b one read of each storage area per check (${c1.lg - c0.lg} local, ${c1.sg - c0.sg} session)`);
+    ok(c1.sr === c0.sr, "7b no reopened mark: nothing removed");
+
+    local.data["active:reddit.test"] = Date.now() - 10_000;
+    ok((await check(71)).prompt === false, "7b away: back soon doesn't prompt (last active read in the same batch)");
+
+    c0 = count();
+    await check(70);
+    c1 = count();
+    ok(c1.sr - c0.sr === 1 && !("restored:70" in session.data), "7b reopened mark removed once it's used");
+    c0 = count();
+    await check(70);
+    ok(count().sr === c0.sr, "7b no mark left: nothing removed on the next check");
+    ok((await check(72, "elsewhere.test")).prompt === false, "7b unlisted host doesn't prompt");
+  }
+
   /* 8. Ask again when switching back to the tab */
   {
     await B.storage.local.set({ sites: ["reddit.test"], mode: "every", seconds: 3, askOnReturn: true });
@@ -385,6 +499,14 @@ body { background: hotpink; font: 40px serif; }</style></head>
     await t.evaluate(() => window.__setVis("visible"));
     await sleep(300);
     ok(await overlayUp(t), "8 ON: switching back shows the pause again");
+    const fade = await st(t, `const s = r.querySelector('.screen'), cs = getComputedStyle(s);
+      return { from: s.style.getPropertyValue('--from'), anim: cs.animationName, ms: parseFloat(cs.animationDuration) * 1000 }`);
+    ok(fade.from === "rgb(255, 105, 180)" && fade.anim === "bg-in" && fade.ms >= 100 && fade.ms <= 160,
+      "8 the pause screen eases in from the site's background color (" + JSON.stringify(fade) + ")");
+    await t.emulateMedia({ reducedMotion: "reduce" });
+    ok((await st(t, `return getComputedStyle(r.querySelector('.screen')).animationName`)) === "none",
+      "8 no fade with reduced motion");
+    await t.emulateMedia({ reducedMotion: null });
     const m = await audioState(t);
     ok(m.aPaused && m.aMuted, "8 media held on return pause");
     await st(t, `r.querySelector('.nope').click()`);
@@ -521,6 +643,15 @@ body { background: hotpink; font: 40px serif; }</style></head>
     await t.goto("http://reddit.test/");
     await sleep(400);
     ok((await st(t, `return r.querySelector('.usage')`)) === null, "10 OFF (default): no usage on pause screen");
+    // The number is only rewritten when the shown second changes.
+    const writes = await st(t, `return new Promise((done) => {
+      const count = r.querySelector('.count');
+      let n = 0;
+      const mo = new MutationObserver((list) => { n += list.length; });
+      mo.observe(count, { childList: true, characterData: true, subtree: true });
+      setTimeout(() => { mo.disconnect(); done(n); }, 1500);
+    })`);
+    ok(writes >= 1 && writes <= 3, "10 countdown number rewritten once per second, not every tick (" + writes + " in 1.5 s)");
     await B.storage.local.set({ showStatsOnPause: true });
     const u = await newTab();
     await u.goto("http://reddit.test/");

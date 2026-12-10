@@ -77,15 +77,52 @@
     if (!el.paused) el.pause();
   }
 
-  // Finds media in the document and inside shadow roots, including closed
-  // ones (openOrClosedShadowRoot is available to Firefox content scripts).
-  function sweepMedia(root) {
+  // Media events (play, volumechange…) don't cross shadow root boundaries,
+  // so each shadow root found gets its own listeners.
+  const MEDIA_EVENTS = ["play", "playing", "volumechange"];
+  const shadowRoots = new Set(); // shadow roots with listeners on them
+  const WALK_MIN = 1000; // ms between walks for shadow roots…
+  const WALK_MAX = 5000; // …stretched up to this when a walk is slow
+  let lastWalk = 0;
+  let walkEvery = WALK_MIN;
+
+  function holdAll(root) {
     for (const el of root.querySelectorAll("video, audio")) holdMedia(el);
+  }
+
+  // Finds shadow roots, including closed ones (openOrClosedShadowRoot is
+  // available to Firefox content scripts) and nested ones, and holds the
+  // media inside them. Walking every element is the costly part.
+  function walkShadowRoots(root) {
     for (const el of root.querySelectorAll("*")) {
       const sr = el.openOrClosedShadowRoot || el.shadowRoot;
-      if (sr && (!overlay || el !== overlay.host)) sweepMedia(sr);
+      if (!sr || (overlay && el === overlay.host)) continue;
+      if (!shadowRoots.has(sr)) {
+        shadowRoots.add(sr);
+        for (const type of MEDIA_EVENTS) sr.addEventListener(type, onMediaEvent, true);
+      }
+      holdAll(sr);
+      walkShadowRoots(sr);
     }
   }
+
+  // Every tick: the page's own media (cheap). About once a second, and less
+  // often on pages where the walk is slow: media inside shadow roots.
+  function sweepMedia(full) {
+    try {
+      holdAll(document);
+      const start = performance.now();
+      if (full === true || start - lastWalk >= walkEvery) {
+        walkShadowRoots(document);
+        lastWalk = performance.now();
+        walkEvery = Math.min(WALK_MAX, Math.max(WALK_MIN, (lastWalk - start) * 50));
+      }
+    } catch {
+      // Ignore odd documents.
+    }
+  }
+  // Pages build most of their players while loading: look then too.
+  const fullSweep = () => sweepMedia(true);
 
   function onMediaEvent(e) {
     if (!holding) return;
@@ -94,26 +131,23 @@
   }
 
   function startMediaHold() {
-    window.addEventListener("play", onMediaEvent, true);
-    window.addEventListener("playing", onMediaEvent, true);
-    window.addEventListener("volumechange", onMediaEvent, true);
-    const sweep = () => {
-      try {
-        sweepMedia(document);
-      } catch {
-        // Ignore odd documents.
-      }
-    };
-    sweep();
-    mediaSweep = setInterval(sweep, 250);
+    for (const type of MEDIA_EVENTS) window.addEventListener(type, onMediaEvent, true);
+    document.addEventListener("DOMContentLoaded", fullSweep);
+    window.addEventListener("load", fullSweep);
+    fullSweep();
+    mediaSweep = setInterval(sweepMedia, 250);
   }
 
   function releaseMedia() {
     clearInterval(mediaSweep);
     mediaSweep = null;
-    window.removeEventListener("play", onMediaEvent, true);
-    window.removeEventListener("playing", onMediaEvent, true);
-    window.removeEventListener("volumechange", onMediaEvent, true);
+    for (const type of MEDIA_EVENTS) {
+      window.removeEventListener(type, onMediaEvent, true);
+      for (const sr of shadowRoots) sr.removeEventListener(type, onMediaEvent, true);
+    }
+    shadowRoots.clear();
+    document.removeEventListener("DOMContentLoaded", fullSweep);
+    window.removeEventListener("load", fullSweep);
     for (const [el, rec] of heldMedia) {
       el.muted = rec.muted;
       if (rec.resume) {
@@ -167,6 +201,11 @@
       font: calc(var(--u) * 4.4)/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased; text-align: center;
     }
+    /* Coming from a site whose background differs (say a dark site and a
+       light pause screen): ease from its color instead of a hard cut. The
+       screen stays opaque throughout, so nothing of the page shows. */
+    .screen.fade { animation: bg-in .14s ease-out; }
+    @keyframes bg-in { from { background-color: var(--from); } }
     .screen.dark {
       --bg: #141317; --fg: #ecebf0; --muted: #9a97a3; --track: #2b2a31;
       --accent: #a6a4ff; --accent-fg: #15142a; --ghost: rgba(236,235,240,.08);
@@ -230,7 +269,7 @@
     .usage span { display: block; font-size: calc(var(--u) * 3.3); color: var(--muted); }
     .usage b { font-size: calc(var(--u) * 4.1); font-weight: 600; font-variant-numeric: tabular-nums; }
     @media (prefers-reduced-motion: reduce) {
-      .card { animation: none; }
+      .card, .screen.fade { animation: none; }
       button, .bar { transition: none; }
     }
   `;
@@ -325,8 +364,14 @@
     style.textContent = CSS;
     root.appendChild(style);
     root.appendChild(buildScreen(info));
-    if (dark) root.querySelector(".screen").classList.add("dark");
-    root.querySelector(".screen").style.setProperty("--scale", String(SIZES[info.size] || 1));
+    const screen = root.querySelector(".screen");
+    if (dark) screen.classList.add("dark");
+    screen.style.setProperty("--scale", String(SIZES[info.size] || 1));
+    const from = siteBackground();
+    if (from) {
+      screen.style.setProperty("--from", from);
+      screen.classList.add("fade");
+    }
 
     const $ = (sel) => root.querySelector(sel);
     const els = {
@@ -355,6 +400,23 @@
     document.documentElement.appendChild(host);
     keepOnTop();
     startCountdown(Math.max(1, Number(info.seconds) || 10));
+  }
+
+  // The color the page shows behind the hidden content (its <html>
+  // background, or else <body>'s), if it's fully opaque. Anything else
+  // (transparent, translucent, images only) gets no fade.
+  function siteBackground() {
+    try {
+      for (const el of [document.documentElement, document.body]) {
+        if (!el) continue;
+        const color = getComputedStyle(el).backgroundColor;
+        if (/^rgb\(\s*\d+,\s*\d+,\s*\d+\s*\)$/.test(color)) return color;
+        if (color !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(color)) return null;
+      }
+    } catch {
+      // No computed style (odd documents): no fade.
+    }
+    return null;
   }
 
   // Keep the host as the last child of <html> (so later page elements can't
@@ -425,7 +487,9 @@
   function renderCountdown() {
     const o = overlay;
     const left = Math.max(0, o.remaining);
-    o.els.count.textContent = String(Math.ceil(left / 1000));
+    // The ring moves every tick; the number only when the second changes.
+    const text = String(Math.ceil(left / 1000));
+    if (o.els.count.textContent !== text) o.els.count.textContent = text;
     o.els.bar.style.strokeDashoffset = String(RING_LENGTH * (1 - left / o.total));
   }
 

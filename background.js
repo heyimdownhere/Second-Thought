@@ -85,15 +85,31 @@ function syncRegistrations() {
   return syncQueue;
 }
 
+// Which of `sites` have their host permission. One permissions.getAll()
+// answers for the usual case; a site whose exact pattern isn't listed there
+// (Firefox listing it another way, or a broader grant) is asked about on its
+// own, all at once.
+async function grantedSites(sites) {
+  let origins = new Set();
+  try {
+    origins = new Set((await browser.permissions.getAll()).origins || []);
+  } catch {
+    // getAll unavailable: every site is checked on its own below.
+  }
+  const unsure = sites.filter((site) => !origins.has(patternFor(site)));
+  const results = await Promise.all(
+    unsure.map((site) => browser.permissions.contains({ origins: [patternFor(site)] }))
+  );
+  const extra = new Set(unsure.filter((_, i) => results[i]));
+  return sites.filter((site) => origins.has(patternFor(site)) || extra.has(site));
+}
+
 async function doSync() {
   const { sites } = await getSettings();
 
   const wanted = new Map(); // id -> match pattern
-  for (const site of sites) {
-    const pattern = patternFor(site);
-    if (await browser.permissions.contains({ origins: [pattern] })) {
-      wanted.set(SCRIPT_PREFIX + site, pattern);
-    }
+  for (const site of await grantedSites(sites)) {
+    wanted.set(SCRIPT_PREFIX + site, patternFor(site));
   }
 
   const existing = (await browser.scripting.getRegisteredContentScripts())
@@ -144,14 +160,6 @@ async function scanOpenTabs() {
 // Started as soon as this page loads; handlers wait for it.
 const sessionReady = scanOpenTabs().catch((e) => console.error("Second Thought: scan failed", e));
 
-// Returns the site a reopened tab was on, once (the mark is removed).
-async function takeRestoredMark(tabId) {
-  const key = restoredKey(tabId);
-  const { [key]: site } = await browser.storage.session.get(key);
-  if (site) await browser.storage.session.remove(key);
-  return site || null;
-}
-
 /* ---------- usage stats ---------- */
 
 // Totals across all listed sites, for today and this month (local time).
@@ -163,9 +171,9 @@ const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 const dayKey = (d) => `${monthKey(d)}-${pad(d.getDate())}`;
 
 // Updates are queued so concurrent reports from several tabs don't
-// overwrite each other.
+// overwrite each other. `alsoSet` is written in the same storage call.
 let statsQueue = Promise.resolve();
-function addStats(visits, ms, back = 0) {
+function addStats(visits, ms, back = 0, alsoSet = {}) {
   statsQueue = statsQueue
     .then(async () => {
       const { stats } = await browser.storage.local.get("stats");
@@ -190,15 +198,15 @@ function addStats(visits, ms, back = 0) {
       s.allMs = (s.allMs || 0) + ms;
       s.dayBack = (s.dayBack || 0) + back;
       s.monthBack = (s.monthBack || 0) + back;
-      await browser.storage.local.set({ stats: s });
+      await browser.storage.local.set({ ...alsoSet, stats: s });
     })
     .catch((e) => console.error("Second Thought: stats update failed", e));
   return statsQueue;
 }
 
-// Current totals; ones saved on an earlier day or month count as zero.
-async function usageNow() {
-  const { stats } = await browser.storage.local.get("stats");
+// Current totals from saved `stats`; ones saved on an earlier day or month
+// count as zero.
+function usageNow(stats) {
   const s = stats || {};
   const now = new Date();
   const today = s.day === dayKey(now);
@@ -215,40 +223,54 @@ async function usageNow() {
 
 /* ---------- visit logic ---------- */
 
+// "www.reddit.com" -> ["www.reddit.com", "reddit.com", "com"]: every site
+// this host could belong to, so their keys can be read before the site list.
+function hostSuffixes(host) {
+  const parts = String(host || "").toLowerCase().replace(/\.$/, "").split(".");
+  return parts.map((_, i) => parts.slice(i).join("."));
+}
+
 // reason: "load" (page loaded) or "return" (tab became visible again).
 async function handleCheck(host, tabId, reason, priv) {
   await sessionReady;
-  const s = await getSettings();
+  // One read per storage area: settings, usage and the "last active" time
+  // of every site the host could be on; this tab's pass and reopened mark.
+  const actives = Object.fromEntries(hostSuffixes(host).map((x) => [activeKey(x), 0]));
+  const tabKeys = tabId == null ? [] : [allowKey(tabId), restoredKey(tabId)];
+  const [s, tabMarks] = await Promise.all([
+    browser.storage.local.get({ ...DEFAULTS, stats: null, ...actives }),
+    tabKeys.length ? browser.storage.session.get(tabKeys) : {},
+  ]);
+  if (!Array.isArray(s.sites)) s.sites = [];
   const site = siteForHost(host, s.sites);
   if (!site) return { prompt: false };
 
-  const awayTooLong = async () => {
-    const key = activeKey(site);
-    const { [key]: last = 0 } = await browser.storage.local.get(key);
-    return Date.now() - last > s.awayMinutes * 60_000;
-  };
+  const awayTooLong = () => Date.now() - (s[activeKey(site)] || 0) > s.awayMinutes * 60_000;
 
-  const restored = reason === "return" || tabId == null ? null : await takeRestoredMark(tabId);
+  // The site a reopened tab was on, used once: the mark is removed.
+  let restored = null;
+  if (reason !== "return" && tabId != null && tabMarks[restoredKey(tabId)]) {
+    restored = tabMarks[restoredKey(tabId)];
+    await browser.storage.session.remove(restoredKey(tabId));
+  }
 
   let prompt = true;
   if (reason === "return") {
-    prompt = s.askOnReturn && (s.mode !== "away" || (await awayTooLong()));
+    prompt = s.askOnReturn && (s.mode !== "away" || awayTooLong());
   } else if (restored === site && !s.askOnRestore) {
     prompt = false;
     await browser.storage.session.set({ [allowKey(tabId)]: site });
     if (!priv) await browser.storage.local.set({ [activeKey(site)]: Date.now() });
   } else if (s.mode === "away") {
-    prompt = await awayTooLong();
+    prompt = awayTooLong();
   } else if (tabId != null) {
-    const key = allowKey(tabId);
-    const { [key]: allowed } = await browser.storage.session.get(key);
-    prompt = allowed !== site;
+    prompt = tabMarks[allowKey(tabId)] !== site;
   }
 
   return {
     prompt,
     site,
-    usage: prompt && s.showStatsOnPause ? await usageNow() : null,
+    usage: prompt && s.showStatsOnPause ? usageNow(s.stats) : null,
     askOnReturn: !!s.askOnReturn,
     theme: s.theme === "light" || s.theme === "dark" ? s.theme : "auto",
     size: ["small", "medium", "large", "xl"].includes(s.size) ? s.size : "large",
@@ -262,10 +284,7 @@ async function handleContinue(site, tabId, priv) {
   if (!sites.includes(site)) return;
   const writes = [];
   // Private tabs: nothing is written to storage.local (no stats either).
-  if (!priv) {
-    writes.push(browser.storage.local.set({ [activeKey(site)]: Date.now() }));
-    writes.push(addStats(1, 0));
-  }
+  if (!priv) writes.push(addStats(1, 0, 0, { [activeKey(site)]: Date.now() }));
   if (tabId != null) writes.push(browser.storage.session.set({ [allowKey(tabId)]: site }));
   await Promise.all(writes);
 }
@@ -274,9 +293,11 @@ async function markActive(site, ms, priv) {
   if (priv) return;
   const { sites } = await getSettings();
   if (sites.includes(site)) {
+    // Time on screen and "last active" go out in one write.
+    const active = { [activeKey(site)]: Date.now() };
     const slice = Number(ms);
-    if (slice > 0 && slice <= 60_000) await addStats(0, slice);
-    await browser.storage.local.set({ [activeKey(site)]: Date.now() });
+    if (slice > 0 && slice <= 60_000) await addStats(0, slice, 0, active);
+    else await browser.storage.local.set(active);
   }
 }
 
