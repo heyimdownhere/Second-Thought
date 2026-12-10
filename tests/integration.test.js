@@ -20,7 +20,7 @@ const ok = (cond, name) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- fake browser for the background ---------- */
-function makeBg(openTabs = [], preset = {}, { android = false, broken = [], granted: preGranted = [] } = {}) {
+function makeBg(openTabs = [], preset = {}, { android = false, broken = [], granted: preGranted = [], noGetAll = false } = {}) {
   const L = { msg: [], upd: [], rem: [], st: [], pa: [], pr: [], start: [], inst: [] };
   const ev = (arr) => ({ addListener: (f) => arr.push(f) });
   const area = (name) => {
@@ -47,12 +47,17 @@ function makeBg(openTabs = [], preset = {}, { android = false, broken = [], gran
     };
   };
   const granted = new Set(preGranted);
+  const containsCalls = []; // origins asked about one by one
   const registered = new Map();
   const closed = [];
   const browser = {
     storage: { local: area("local"), session: area("session"), onChanged: ev(L.st) },
     permissions: {
-      contains: async ({ origins }) => origins.every((o) => granted.has(o)),
+      contains: async ({ origins }) => {
+        containsCalls.push(...origins);
+        return origins.every((o) => granted.has(o) || granted.has("*://*/*"));
+      },
+      getAll: noGetAll ? undefined : async () => ({ permissions: ["storage", "scripting"], origins: [...granted] }),
       onAdded: ev(L.pa),
       onRemoved: ev(L.pr),
     },
@@ -86,7 +91,7 @@ function makeBg(openTabs = [], preset = {}, { android = false, broken = [], gran
   Object.assign(browser.storage.local.data, preset);
   const ctx = vm.createContext({ browser, console, URL, Date, Promise, setTimeout });
   vm.runInContext(fs.readFileSync(path.join(ROOT, "background.js"), "utf8"), ctx);
-  return { browser, L, granted, registered, closed };
+  return { browser, L, granted, registered, closed, containsCalls };
 }
 
 /* ---------- a tiny wav so <audio> has something to play ---------- */
@@ -130,6 +135,25 @@ body { background: hotpink; font: 40px serif; }</style></head>
   ok(!bg.registered.has("site:news.test"), "does not register site without permission");
   const reg = bg.registered.get("site:reddit.test");
   ok(reg.runAt === "document_start" && reg.matches[0] === "*://*.reddit.test/*", "document_start + subdomain pattern");
+
+  // Waking up checks permissions with one getAll(), not a call per site;
+  // without getAll, or with a broad grant, each site is still checked.
+  {
+    const many = ["a.test", "b.test", "c.test", "d.test"];
+    const w = makeBg([], { sites: many }, { granted: ["*://*.a.test/*", "*://*.b.test/*", "*://*.c.test/*"] });
+    await sleep(50);
+    ok(["a.test", "b.test", "c.test"].every((x) => w.registered.has("site:" + x)) && !w.registered.has("site:d.test"),
+      "wake: granted sites registered, ungranted one not");
+    ok(w.containsCalls.length === 1 && w.containsCalls[0] === "*://*.d.test/*",
+      "wake: granted sites come from getAll(), only the unlisted one is asked about (" + w.containsCalls + ")");
+    const n = makeBg([], { sites: many }, { noGetAll: true, granted: ["*://*.a.test/*", "*://*.d.test/*"] });
+    await sleep(50);
+    ok(n.registered.has("site:a.test") && n.registered.has("site:d.test") && n.registered.size === 2,
+      "wake without getAll: each site is checked on its own");
+    const all = makeBg([], { sites: many }, { granted: ["*://*/*"] });
+    await sleep(50);
+    ok(all.registered.size === 4, "wake with an all-sites grant: every site is registered");
+  }
 
   // Firefox for Android: the rejected tabs.onUpdated filter must not stop the
   // rest of background.js from adding its listeners.

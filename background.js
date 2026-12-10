@@ -85,15 +85,31 @@ function syncRegistrations() {
   return syncQueue;
 }
 
+// Which of `sites` have their host permission. One permissions.getAll()
+// answers for the usual case; a site whose exact pattern isn't listed there
+// (Firefox listing it another way, or a broader grant) is asked about on its
+// own, all at once.
+async function grantedSites(sites) {
+  let origins = new Set();
+  try {
+    origins = new Set((await browser.permissions.getAll()).origins || []);
+  } catch {
+    // getAll unavailable: every site is checked on its own below.
+  }
+  const unsure = sites.filter((site) => !origins.has(patternFor(site)));
+  const results = await Promise.all(
+    unsure.map((site) => browser.permissions.contains({ origins: [patternFor(site)] }))
+  );
+  const extra = new Set(unsure.filter((_, i) => results[i]));
+  return sites.filter((site) => origins.has(patternFor(site)) || extra.has(site));
+}
+
 async function doSync() {
   const { sites } = await getSettings();
 
   const wanted = new Map(); // id -> match pattern
-  for (const site of sites) {
-    const pattern = patternFor(site);
-    if (await browser.permissions.contains({ origins: [pattern] })) {
-      wanted.set(SCRIPT_PREFIX + site, pattern);
-    }
+  for (const site of await grantedSites(sites)) {
+    wanted.set(SCRIPT_PREFIX + site, patternFor(site));
   }
 
   const existing = (await browser.scripting.getRegisteredContentScripts())
