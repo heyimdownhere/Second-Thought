@@ -459,7 +459,9 @@
   function renderCountdown() {
     const o = overlay;
     const left = Math.max(0, o.remaining);
-    o.els.count.textContent = String(Math.ceil(left / 1000));
+    // The ring moves every tick; the number only when the second changes.
+    const text = String(Math.ceil(left / 1000));
+    if (o.els.count.textContent !== text) o.els.count.textContent = text;
     o.els.bar.style.strokeDashoffset = String(RING_LENGTH * (1 - left / o.total));
   }
 

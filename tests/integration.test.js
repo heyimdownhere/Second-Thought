@@ -619,6 +619,15 @@ body { background: hotpink; font: 40px serif; }</style></head>
     await t.goto("http://reddit.test/");
     await sleep(400);
     ok((await st(t, `return r.querySelector('.usage')`)) === null, "10 OFF (default): no usage on pause screen");
+    // The number is only rewritten when the shown second changes.
+    const writes = await st(t, `return new Promise((done) => {
+      const count = r.querySelector('.count');
+      let n = 0;
+      const mo = new MutationObserver((list) => { n += list.length; });
+      mo.observe(count, { childList: true, characterData: true, subtree: true });
+      setTimeout(() => { mo.disconnect(); done(n); }, 1500);
+    })`);
+    ok(writes >= 1 && writes <= 3, "10 countdown number rewritten once per second, not every tick (" + writes + " in 1.5 s)");
     await B.storage.local.set({ showStatsOnPause: true });
     const u = await newTab();
     await u.goto("http://reddit.test/");
