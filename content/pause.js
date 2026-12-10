@@ -201,6 +201,11 @@
       font: calc(var(--u) * 4.4)/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased; text-align: center;
     }
+    /* Coming from a site whose background differs (say a dark site and a
+       light pause screen): ease from its color instead of a hard cut. The
+       screen stays opaque throughout, so nothing of the page shows. */
+    .screen.fade { animation: bg-in .14s ease-out; }
+    @keyframes bg-in { from { background-color: var(--from); } }
     .screen.dark {
       --bg: #141317; --fg: #ecebf0; --muted: #9a97a3; --track: #2b2a31;
       --accent: #a6a4ff; --accent-fg: #15142a; --ghost: rgba(236,235,240,.08);
@@ -264,7 +269,7 @@
     .usage span { display: block; font-size: calc(var(--u) * 3.3); color: var(--muted); }
     .usage b { font-size: calc(var(--u) * 4.1); font-weight: 600; font-variant-numeric: tabular-nums; }
     @media (prefers-reduced-motion: reduce) {
-      .card { animation: none; }
+      .card, .screen.fade { animation: none; }
       button, .bar { transition: none; }
     }
   `;
@@ -359,8 +364,14 @@
     style.textContent = CSS;
     root.appendChild(style);
     root.appendChild(buildScreen(info));
-    if (dark) root.querySelector(".screen").classList.add("dark");
-    root.querySelector(".screen").style.setProperty("--scale", String(SIZES[info.size] || 1));
+    const screen = root.querySelector(".screen");
+    if (dark) screen.classList.add("dark");
+    screen.style.setProperty("--scale", String(SIZES[info.size] || 1));
+    const from = siteBackground();
+    if (from) {
+      screen.style.setProperty("--from", from);
+      screen.classList.add("fade");
+    }
 
     const $ = (sel) => root.querySelector(sel);
     const els = {
@@ -389,6 +400,23 @@
     document.documentElement.appendChild(host);
     keepOnTop();
     startCountdown(Math.max(1, Number(info.seconds) || 10));
+  }
+
+  // The color the page shows behind the hidden content (its <html>
+  // background, or else <body>'s), if it's fully opaque. Anything else
+  // (transparent, translucent, images only) gets no fade.
+  function siteBackground() {
+    try {
+      for (const el of [document.documentElement, document.body]) {
+        if (!el) continue;
+        const color = getComputedStyle(el).backgroundColor;
+        if (/^rgb\(\s*\d+,\s*\d+,\s*\d+\s*\)$/.test(color)) return color;
+        if (color !== "transparent" && !/^rgba\(.*,\s*0\)$/.test(color)) return null;
+      }
+    } catch {
+      // No computed style (odd documents): no fade.
+    }
+    return null;
   }
 
   // Keep the host as the last child of <html> (so later page elements can't

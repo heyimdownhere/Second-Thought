@@ -499,6 +499,14 @@ body { background: hotpink; font: 40px serif; }</style></head>
     await t.evaluate(() => window.__setVis("visible"));
     await sleep(300);
     ok(await overlayUp(t), "8 ON: switching back shows the pause again");
+    const fade = await st(t, `const s = r.querySelector('.screen'), cs = getComputedStyle(s);
+      return { from: s.style.getPropertyValue('--from'), anim: cs.animationName, ms: parseFloat(cs.animationDuration) * 1000 }`);
+    ok(fade.from === "rgb(255, 105, 180)" && fade.anim === "bg-in" && fade.ms >= 100 && fade.ms <= 160,
+      "8 the pause screen eases in from the site's background color (" + JSON.stringify(fade) + ")");
+    await t.emulateMedia({ reducedMotion: "reduce" });
+    ok((await st(t, `return getComputedStyle(r.querySelector('.screen')).animationName`)) === "none",
+      "8 no fade with reduced motion");
+    await t.emulateMedia({ reducedMotion: null });
     const m = await audioState(t);
     ok(m.aPaused && m.aMuted, "8 media held on return pause");
     await st(t, `r.querySelector('.nope').click()`);
