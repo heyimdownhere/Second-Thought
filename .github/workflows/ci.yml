@@ -61,7 +61,7 @@ jobs:
             echo "### No release: this PR doesn't change the add-on itself" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: second-thought-${{ github.sha }}
           path: web-ext-artifacts/*.zip
@@ -94,7 +94,7 @@ jobs:
 
       - name: Keep the failure screenshot
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: firefox-failure
           path: tests/firefox/out/
