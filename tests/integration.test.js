@@ -25,15 +25,19 @@ function makeBg(openTabs = [], preset = {}, { android = false, broken = [], gran
   const ev = (arr) => ({ addListener: (f) => arr.push(f) });
   const area = (name) => {
     const data = {};
+    const calls = { get: 0, set: 0, remove: 0 };
     return {
       data,
+      calls,
       async get(k) {
+        calls.get++;
         if (k == null) return { ...data };
         if (typeof k === "string") return k in data ? { [k]: data[k] } : {};
         if (Array.isArray(k)) return Object.fromEntries(k.filter((x) => x in data).map((x) => [x, data[x]]));
         return Object.fromEntries(Object.entries(k).map(([x, d]) => [x, x in data ? data[x] : d]));
       },
       async set(o) {
+        calls.set++;
         const changes = {};
         for (const [k, v] of Object.entries(o)) {
           changes[k] = { oldValue: data[k], newValue: v };
@@ -42,6 +46,7 @@ function makeBg(openTabs = [], preset = {}, { android = false, broken = [], gran
         L.st.forEach((f) => f(changes, name));
       },
       async remove(k) {
+        calls.remove++;
         for (const x of [].concat(k)) delete data[x];
       },
     };
@@ -422,6 +427,43 @@ body { background: hotpink; font: 40px serif; }</style></head>
     ok((await check(51, "www.reddit.test")).prompt === true, "7 restore OFF: new tab still prompts");
     await Promise.all(off.L.upd.map((f) => f(53, { url: "https://elsewhere.test/" })));
     ok((await check(53, "reddit.test")).prompt === true, "7 restore OFF: reopened tab that left and came back prompts");
+  }
+
+  /* 7b. A check reads each storage area once */
+  {
+    const now = new Date(), pad = (n) => String(n).padStart(2, "0");
+    const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+    const tabs = [{ id: 70, url: "https://www.reddit.test/" }];
+    const b = makeBg(tabs, {
+      sites: ["reddit.test"], showStatsOnPause: true, mode: "away", awayMinutes: 1,
+      "active:reddit.test": Date.now() - 90_000,
+      stats: { day: `${month}-${pad(now.getDate())}`, dayVisits: 2, dayMs: 60_000, month, monthVisits: 5, monthMs: 300_000 },
+    });
+    await sleep(20);
+    const { local, session } = b.browser.storage;
+    const count = () => ({ lg: local.calls.get, sg: session.calls.get, sr: session.calls.remove });
+    const check = (id, host = "www.reddit.test", reason) =>
+      b.L.msg[0]({ type: "check", host, reason }, { tab: { id } });
+
+    let c0 = count();
+    let r = await check(71);
+    let c1 = count();
+    ok(r.prompt === true && r.usage && r.usage.dayVisits === 2 && r.usage.monthVisits === 5,
+      "7b away: gone too long prompts, with usage");
+    ok(c1.lg - c0.lg === 1 && c1.sg - c0.sg === 1, `7b one read of each storage area per check (${c1.lg - c0.lg} local, ${c1.sg - c0.sg} session)`);
+    ok(c1.sr === c0.sr, "7b no reopened mark: nothing removed");
+
+    local.data["active:reddit.test"] = Date.now() - 10_000;
+    ok((await check(71)).prompt === false, "7b away: back soon doesn't prompt (last active read in the same batch)");
+
+    c0 = count();
+    await check(70);
+    c1 = count();
+    ok(c1.sr - c0.sr === 1 && !("restored:70" in session.data), "7b reopened mark removed once it's used");
+    c0 = count();
+    await check(70);
+    ok(count().sr === c0.sr, "7b no mark left: nothing removed on the next check");
+    ok((await check(72, "elsewhere.test")).prompt === false, "7b unlisted host doesn't prompt");
   }
 
   /* 8. Ask again when switching back to the tab */

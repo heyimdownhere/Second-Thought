@@ -160,14 +160,6 @@ async function scanOpenTabs() {
 // Started as soon as this page loads; handlers wait for it.
 const sessionReady = scanOpenTabs().catch((e) => console.error("Second Thought: scan failed", e));
 
-// Returns the site a reopened tab was on, once (the mark is removed).
-async function takeRestoredMark(tabId) {
-  const key = restoredKey(tabId);
-  const { [key]: site } = await browser.storage.session.get(key);
-  if (site) await browser.storage.session.remove(key);
-  return site || null;
-}
-
 /* ---------- usage stats ---------- */
 
 // Totals across all listed sites, for today and this month (local time).
@@ -212,9 +204,9 @@ function addStats(visits, ms, back = 0) {
   return statsQueue;
 }
 
-// Current totals; ones saved on an earlier day or month count as zero.
-async function usageNow() {
-  const { stats } = await browser.storage.local.get("stats");
+// Current totals from saved `stats`; ones saved on an earlier day or month
+// count as zero.
+function usageNow(stats) {
   const s = stats || {};
   const now = new Date();
   const today = s.day === dayKey(now);
@@ -231,40 +223,54 @@ async function usageNow() {
 
 /* ---------- visit logic ---------- */
 
+// "www.reddit.com" -> ["www.reddit.com", "reddit.com", "com"]: every site
+// this host could belong to, so their keys can be read before the site list.
+function hostSuffixes(host) {
+  const parts = String(host || "").toLowerCase().replace(/\.$/, "").split(".");
+  return parts.map((_, i) => parts.slice(i).join("."));
+}
+
 // reason: "load" (page loaded) or "return" (tab became visible again).
 async function handleCheck(host, tabId, reason, priv) {
   await sessionReady;
-  const s = await getSettings();
+  // One read per storage area: settings, usage and the "last active" time
+  // of every site the host could be on; this tab's pass and reopened mark.
+  const actives = Object.fromEntries(hostSuffixes(host).map((x) => [activeKey(x), 0]));
+  const tabKeys = tabId == null ? [] : [allowKey(tabId), restoredKey(tabId)];
+  const [s, tabMarks] = await Promise.all([
+    browser.storage.local.get({ ...DEFAULTS, stats: null, ...actives }),
+    tabKeys.length ? browser.storage.session.get(tabKeys) : {},
+  ]);
+  if (!Array.isArray(s.sites)) s.sites = [];
   const site = siteForHost(host, s.sites);
   if (!site) return { prompt: false };
 
-  const awayTooLong = async () => {
-    const key = activeKey(site);
-    const { [key]: last = 0 } = await browser.storage.local.get(key);
-    return Date.now() - last > s.awayMinutes * 60_000;
-  };
+  const awayTooLong = () => Date.now() - (s[activeKey(site)] || 0) > s.awayMinutes * 60_000;
 
-  const restored = reason === "return" || tabId == null ? null : await takeRestoredMark(tabId);
+  // The site a reopened tab was on, used once: the mark is removed.
+  let restored = null;
+  if (reason !== "return" && tabId != null && tabMarks[restoredKey(tabId)]) {
+    restored = tabMarks[restoredKey(tabId)];
+    await browser.storage.session.remove(restoredKey(tabId));
+  }
 
   let prompt = true;
   if (reason === "return") {
-    prompt = s.askOnReturn && (s.mode !== "away" || (await awayTooLong()));
+    prompt = s.askOnReturn && (s.mode !== "away" || awayTooLong());
   } else if (restored === site && !s.askOnRestore) {
     prompt = false;
     await browser.storage.session.set({ [allowKey(tabId)]: site });
     if (!priv) await browser.storage.local.set({ [activeKey(site)]: Date.now() });
   } else if (s.mode === "away") {
-    prompt = await awayTooLong();
+    prompt = awayTooLong();
   } else if (tabId != null) {
-    const key = allowKey(tabId);
-    const { [key]: allowed } = await browser.storage.session.get(key);
-    prompt = allowed !== site;
+    prompt = tabMarks[allowKey(tabId)] !== site;
   }
 
   return {
     prompt,
     site,
-    usage: prompt && s.showStatsOnPause ? await usageNow() : null,
+    usage: prompt && s.showStatsOnPause ? usageNow(s.stats) : null,
     askOnReturn: !!s.askOnReturn,
     theme: s.theme === "light" || s.theme === "dark" ? s.theme : "auto",
     size: ["small", "medium", "large", "xl"].includes(s.size) ? s.size : "large",
