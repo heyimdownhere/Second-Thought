@@ -273,6 +273,30 @@ body { background: hotpink; font: 40px serif; }</style></head>
   ok(a1.aPaused && a1.aMuted, "1 light-DOM media paused + muted");
   ok(a1.iPaused && a1.iMuted, "1 shadow-DOM media paused + muted (" + JSON.stringify(a1) + ")");
   await shot(t1, "overlay-light.png");
+  // Play events don't leave a shadow root: its own listener must catch them,
+  // well before the next (slower) walk for shadow roots.
+  const replay = await t1.evaluate(async () => {
+    const i = window.__inner;
+    i.muted = false;
+    await i.play().catch(() => {});
+    await new Promise((r) => setTimeout(r, 60));
+    return { paused: i.paused, muted: i.muted };
+  });
+  ok(replay.paused && replay.muted, "1 shadow-DOM media that starts again is held at once (" + JSON.stringify(replay) + ")");
+  // A player added later inside a new shadow root is found by the next walk.
+  await t1.evaluate(() => {
+    const host = document.createElement("div");
+    host.style.cssText = "display: block !important";
+    document.body.appendChild(host);
+    const v = document.createElement("audio");
+    v.src = "/a.wav"; v.loop = true;
+    host.attachShadow({ mode: "open" }).appendChild(v);
+    window.__late = v;
+    v.play().catch(() => {});
+  });
+  await sleep(1400);
+  const late = await t1.evaluate(() => ({ paused: window.__late.paused, muted: window.__late.muted }));
+  ok(late.paused && late.muted, "1 media in a shadow root added later is held (" + JSON.stringify(late) + ")");
 
   /* 2. countdown pauses when hidden */
   await t1.evaluate(() => window.__setVis("hidden"));
@@ -293,6 +317,14 @@ body { background: hotpink; font: 40px serif; }</style></head>
   ok(await t1.evaluate(() => document.documentElement.style.getPropertyValue("visibility") === ""), "3 page visible again");
   const a3 = await audioState(t1);
   ok(!a3.aPaused && !a3.aMuted && !a3.iPaused && !a3.iMuted, "3 media resumed + unmuted (" + JSON.stringify(a3) + ")");
+  const free = await t1.evaluate(async () => {
+    const i = window.__inner;
+    i.pause();
+    await i.play().catch(() => {});
+    await new Promise((r) => setTimeout(r, 60));
+    return !i.paused;
+  });
+  ok(free, "3 after Continue, shadow-DOM media can play again (listeners removed)");
   ok(B.storage.session.data["allow:1"] === "reddit.test", "3 allowance stored for tab");
 
   await t1.reload();

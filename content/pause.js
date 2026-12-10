@@ -77,15 +77,52 @@
     if (!el.paused) el.pause();
   }
 
-  // Finds media in the document and inside shadow roots, including closed
-  // ones (openOrClosedShadowRoot is available to Firefox content scripts).
-  function sweepMedia(root) {
+  // Media events (play, volumechange…) don't cross shadow root boundaries,
+  // so each shadow root found gets its own listeners.
+  const MEDIA_EVENTS = ["play", "playing", "volumechange"];
+  const shadowRoots = new Set(); // shadow roots with listeners on them
+  const WALK_MIN = 1000; // ms between walks for shadow roots…
+  const WALK_MAX = 5000; // …stretched up to this when a walk is slow
+  let lastWalk = 0;
+  let walkEvery = WALK_MIN;
+
+  function holdAll(root) {
     for (const el of root.querySelectorAll("video, audio")) holdMedia(el);
+  }
+
+  // Finds shadow roots, including closed ones (openOrClosedShadowRoot is
+  // available to Firefox content scripts) and nested ones, and holds the
+  // media inside them. Walking every element is the costly part.
+  function walkShadowRoots(root) {
     for (const el of root.querySelectorAll("*")) {
       const sr = el.openOrClosedShadowRoot || el.shadowRoot;
-      if (sr && (!overlay || el !== overlay.host)) sweepMedia(sr);
+      if (!sr || (overlay && el === overlay.host)) continue;
+      if (!shadowRoots.has(sr)) {
+        shadowRoots.add(sr);
+        for (const type of MEDIA_EVENTS) sr.addEventListener(type, onMediaEvent, true);
+      }
+      holdAll(sr);
+      walkShadowRoots(sr);
     }
   }
+
+  // Every tick: the page's own media (cheap). About once a second, and less
+  // often on pages where the walk is slow: media inside shadow roots.
+  function sweepMedia(full) {
+    try {
+      holdAll(document);
+      const start = performance.now();
+      if (full === true || start - lastWalk >= walkEvery) {
+        walkShadowRoots(document);
+        lastWalk = performance.now();
+        walkEvery = Math.min(WALK_MAX, Math.max(WALK_MIN, (lastWalk - start) * 50));
+      }
+    } catch {
+      // Ignore odd documents.
+    }
+  }
+  // Pages build most of their players while loading: look then too.
+  const fullSweep = () => sweepMedia(true);
 
   function onMediaEvent(e) {
     if (!holding) return;
@@ -94,26 +131,23 @@
   }
 
   function startMediaHold() {
-    window.addEventListener("play", onMediaEvent, true);
-    window.addEventListener("playing", onMediaEvent, true);
-    window.addEventListener("volumechange", onMediaEvent, true);
-    const sweep = () => {
-      try {
-        sweepMedia(document);
-      } catch {
-        // Ignore odd documents.
-      }
-    };
-    sweep();
-    mediaSweep = setInterval(sweep, 250);
+    for (const type of MEDIA_EVENTS) window.addEventListener(type, onMediaEvent, true);
+    document.addEventListener("DOMContentLoaded", fullSweep);
+    window.addEventListener("load", fullSweep);
+    fullSweep();
+    mediaSweep = setInterval(sweepMedia, 250);
   }
 
   function releaseMedia() {
     clearInterval(mediaSweep);
     mediaSweep = null;
-    window.removeEventListener("play", onMediaEvent, true);
-    window.removeEventListener("playing", onMediaEvent, true);
-    window.removeEventListener("volumechange", onMediaEvent, true);
+    for (const type of MEDIA_EVENTS) {
+      window.removeEventListener(type, onMediaEvent, true);
+      for (const sr of shadowRoots) sr.removeEventListener(type, onMediaEvent, true);
+    }
+    shadowRoots.clear();
+    document.removeEventListener("DOMContentLoaded", fullSweep);
+    window.removeEventListener("load", fullSweep);
     for (const [el, rec] of heldMedia) {
       el.muted = rec.muted;
       if (rec.resume) {
