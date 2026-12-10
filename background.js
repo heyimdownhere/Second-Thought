@@ -171,9 +171,9 @@ const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 const dayKey = (d) => `${monthKey(d)}-${pad(d.getDate())}`;
 
 // Updates are queued so concurrent reports from several tabs don't
-// overwrite each other.
+// overwrite each other. `alsoSet` is written in the same storage call.
 let statsQueue = Promise.resolve();
-function addStats(visits, ms, back = 0) {
+function addStats(visits, ms, back = 0, alsoSet = {}) {
   statsQueue = statsQueue
     .then(async () => {
       const { stats } = await browser.storage.local.get("stats");
@@ -198,7 +198,7 @@ function addStats(visits, ms, back = 0) {
       s.allMs = (s.allMs || 0) + ms;
       s.dayBack = (s.dayBack || 0) + back;
       s.monthBack = (s.monthBack || 0) + back;
-      await browser.storage.local.set({ stats: s });
+      await browser.storage.local.set({ ...alsoSet, stats: s });
     })
     .catch((e) => console.error("Second Thought: stats update failed", e));
   return statsQueue;
@@ -284,10 +284,7 @@ async function handleContinue(site, tabId, priv) {
   if (!sites.includes(site)) return;
   const writes = [];
   // Private tabs: nothing is written to storage.local (no stats either).
-  if (!priv) {
-    writes.push(browser.storage.local.set({ [activeKey(site)]: Date.now() }));
-    writes.push(addStats(1, 0));
-  }
+  if (!priv) writes.push(addStats(1, 0, 0, { [activeKey(site)]: Date.now() }));
   if (tabId != null) writes.push(browser.storage.session.set({ [allowKey(tabId)]: site }));
   await Promise.all(writes);
 }
@@ -296,9 +293,11 @@ async function markActive(site, ms, priv) {
   if (priv) return;
   const { sites } = await getSettings();
   if (sites.includes(site)) {
+    // Time on screen and "last active" go out in one write.
+    const active = { [activeKey(site)]: Date.now() };
     const slice = Number(ms);
-    if (slice > 0 && slice <= 60_000) await addStats(0, slice);
-    await browser.storage.local.set({ [activeKey(site)]: Date.now() });
+    if (slice > 0 && slice <= 60_000) await addStats(0, slice, 0, active);
+    else await browser.storage.local.set(active);
   }
 }
 

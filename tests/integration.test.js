@@ -197,6 +197,22 @@ body { background: hotpink; font: 40px serif; }</style></head>
     const st3 = b3.browser.storage.local.data.stats || {};
     ok(st3.dayVisits === 1 && st3.monthVisits === 1 && st3.dayMs === 30_000 && st3.monthMs === 30_000,
       "android: Continue counts a visit and heartbeats count time (" + JSON.stringify(st3) + ")");
+
+    // A heartbeat writes its time and "last active" together, in one call.
+    const local = b3.browser.storage.local;
+    local.data["active:reddit.test"] = 0;
+    let sets = local.calls.set;
+    await b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 10_000 }, { tab: { id: 7 } });
+    ok(local.calls.set - sets === 1 && local.data.stats.dayMs === 40_000 && Date.now() - local.data["active:reddit.test"] < 1000,
+      "heartbeat: time and last-active saved in one write");
+    local.data["active:reddit.test"] = 0;
+    sets = local.calls.set;
+    await b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 0 }, { tab: { id: 7 } });
+    ok(local.calls.set - sets === 1 && local.data.stats.dayMs === 40_000 && Date.now() - local.data["active:reddit.test"] < 1000,
+      "heartbeat with no time: last-active still saved");
+    // Heartbeats from several tabs at once all add up.
+    await Promise.all([1, 2, 3, 4].map((id) => b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 1000 }, { tab: { id } })));
+    ok(local.data.stats.dayMs === 44_000, "heartbeats at the same time all count (" + local.data.stats.dayMs + ")");
   }
 
   const browserApp = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
