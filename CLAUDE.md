@@ -135,7 +135,7 @@ Last updated 2026-12-02, after 1.2.1. Tick items off (or delete them) as they're
 - [ ] **Android coverage in CI** (ask first): run the add-on in Firefox for Android on an emulator. The Real Firefox test is desktop only, and desktop accepts things that broke Android. It's heavy (about 10 minutes) and can be flaky.
 - [ ] **Day-by-day turned back** (ask first): a per-day view of times turned back across the month, if that's what "daily per month" meant. It was asked and never answered; today and this month are what exist.
 - [ ] **Watch the Real Firefox test for flakiness.** It's green on Firefox 160 and 161 and gates every PR. If it flakes, find the cause rather than re-running.
-- [ ] **Small upkeep**: CI warns that `actions/upload-artifact@v4` runs on Node 20 (forced to Node 24); bump it when a newer major is out. Dependabot isn't set up.
+- [ ] **Small upkeep**: Dependabot isn't set up, so bump the actions' majors by hand when CI warns about them (`upload-artifact` went from v4 to v7 for the Node 20 warning).
 
 **Out of scope on purpose** (the owner's original brief; don't add): schedules or time windows, per-site settings, passwords, block sets, regex, keyword blocking, sync, and analytics beyond the usage totals already there.
 
