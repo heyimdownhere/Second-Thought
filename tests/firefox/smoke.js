@@ -183,9 +183,22 @@ async function main() {
       await openSiteWithPause();
       if (!(await pageHidden())) throw new Error("the page isn't hidden behind the pause screen");
       const root = await shadow();
-      const message = await (await root.findElement(By.css("h1"))).getText();
-      if (message !== "Is this really needed?") throw new Error(`unexpected message: ${message}`);
-      if (!(await (await root.findElement(By.css(".nope"))).isDisplayed())) throw new Error("'Nope' isn't showing");
+      // The card fades in from opacity 0, and WebDriver only reads visible
+      // text, so read it once the fade is done (reading it at once made the
+      // message come back empty now and then).
+      const h1 = await root.findElement(By.css("h1"));
+      let message = "";
+      try {
+        await waitFor(async () => (message = await h1.getText()) === "Is this really needed?", 5000, "the message");
+      } catch {
+        throw new Error(`unexpected message: ${message}`);
+      }
+      const nope = await root.findElement(By.css(".nope"));
+      try {
+        await waitFor(() => nope.isDisplayed(), 5000, "'Nope'");
+      } catch {
+        throw new Error("'Nope' isn't showing");
+      }
       if (await (await root.findElement(By.css(".continue"))).isDisplayed()) throw new Error("'Continue' is showing too early");
     });
 
