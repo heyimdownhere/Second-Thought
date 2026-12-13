@@ -1,0 +1,25 @@
+# Weekly update PRs for the workflows' actions and the dev tools in
+# package.json (the add-on itself has no dependencies). Each ecosystem gets
+# one grouped PR, which CI checks like any other.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "CI"
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    versioning-strategy: increase
+    groups:
+      dev-tools:
+        patterns: ["*"]
+    commit-message:
+      prefix: "Dev tools"
