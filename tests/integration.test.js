@@ -20,7 +20,7 @@ const ok = (cond, name) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- fake browser for the background ---------- */
-function makeBg(openTabs = [], preset = {}, { android = false, broken = [], granted: preGranted = [], noGetAll = false } = {}) {
+function makeBg(openTabs = [], preset = {}, { android = false, broken = [], granted: preGranted = [], noGetAll = false, DateClass = Date } = {}) {
   const L = { msg: [], upd: [], rem: [], st: [], pa: [], pr: [], start: [], inst: [] };
   const ev = (arr) => ({ addListener: (f) => arr.push(f) });
   const area = (name) => {
@@ -94,7 +94,7 @@ function makeBg(openTabs = [], preset = {}, { android = false, broken = [], gran
     browser[ns][ev] = { addListener() { throw new Error(`${name} is not supported`); } };
   }
   Object.assign(browser.storage.local.data, preset);
-  const ctx = vm.createContext({ browser, console, URL, Date, Promise, setTimeout });
+  const ctx = vm.createContext({ browser, console, URL, Date: DateClass, Promise, setTimeout });
   vm.runInContext(fs.readFileSync(path.join(ROOT, "background.js"), "utf8"), ctx);
   return { browser, L, granted, registered, closed, containsCalls };
 }
@@ -202,7 +202,7 @@ body { background: hotpink; font: 40px serif; }</style></head>
     const local = b3.browser.storage.local;
     local.data["active:reddit.test"] = 0;
     let sets = local.calls.set;
-    await b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 10_000 }, { tab: { id: 7 } });
+    await b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 10_000, at: Date.now() - 30_000 }, { tab: { id: 7 } });
     ok(local.calls.set - sets === 1 && local.data.stats.dayMs === 40_000 && Date.now() - local.data["active:reddit.test"] < 1000,
       "heartbeat: time and last-active saved in one write");
     local.data["active:reddit.test"] = 0;
@@ -210,9 +210,45 @@ body { background: hotpink; font: 40px serif; }</style></head>
     await b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 0 }, { tab: { id: 7 } });
     ok(local.calls.set - sets === 1 && local.data.stats.dayMs === 40_000 && Date.now() - local.data["active:reddit.test"] < 1000,
       "heartbeat with no time: last-active still saved");
-    // Heartbeats from several tabs at once all add up.
-    await Promise.all([1, 2, 3, 4].map((id) => b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 1000 }, { tab: { id } })));
-    ok(local.data.stats.dayMs === 44_000, "heartbeats at the same time all count (" + local.data.stats.dayMs + ")");
+    // Reports that arrive together all count, one after the other...
+    const t0 = Date.now() - 45_000;
+    await Promise.all([1, 2, 3, 4].map((id) => b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 1000, at: t0 - id * 1000 }, { tab: { id } })));
+    ok(local.data.stats.dayMs === 44_000, "reports arriving together all count (" + local.data.stats.dayMs + ")");
+    // ...but the same moment, on screen in several windows, counts once.
+    await Promise.all([1, 2, 3, 4].map((id) => b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 1000, at: t0 - 6000 }, { tab: { id } })));
+    ok(local.data.stats.dayMs === 45_000, "the same second in four windows counts once (" + local.data.stats.dayMs + ")");
+  }
+
+  // Which moments count, with a clock the test sets.
+  {
+    let clock = +new Date(2026, 11, 1, 0, 0, 10); // December 1, 10 s after midnight
+    class FakeDate extends Date {
+      constructor(...a) { super(...(a.length ? a : [clock])); }
+      static now() { return clock; }
+    }
+    const b = makeBg([], { sites: ["a.test", "b.test"] }, { DateClass: FakeDate });
+    const stats = () => b.browser.storage.local.data.stats;
+    const report = (site, ms, at) => b.L.msg[0]({ type: "active", site, ms, at }, { tab: { id: 1 } });
+    await report("a.test", 30_000, clock);
+    ok(stats().dayMs === 10_000 && stats().monthMs === 10_000 && stats().allMs === 30_000,
+      "time before midnight isn't today's or this month's (" + JSON.stringify(stats()) + ")");
+    // A short visit in a second window is reported before the longer stretch around it.
+    clock = +new Date(2026, 11, 1, 12, 0, 0);
+    const base = stats().dayMs;
+    await report("b.test", 5_000, clock - 5_000);
+    await report("a.test", 30_000, clock);
+    ok(stats().dayMs - base === 30_000, "overlapping windows: 30 s in all, not 35 (" + (stats().dayMs - base) + ")");
+    clock += 30_000;
+    await report("a.test", 30_000, clock);
+    ok(stats().dayMs - base === 60_000, "back-to-back reports add up exactly");
+    clock += 10 * 60_000;
+    await report("a.test", 1_000, clock);
+    ok(stats().recent.length === 1, "only the last minutes' stretches are kept");
+    clock -= 60 * 60_000; // the clock is set back an hour
+    await report("a.test", 20_000, clock);
+    ok(stats().dayMs - base === 81_000, "setting the clock back doesn't stop the counting");
+    await report("a.test", 20_000, clock + 5 * 60_000);
+    ok(stats().dayMs - base === 81_000, "an end time in the future is read as now");
   }
 
   const browserApp = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
@@ -537,6 +573,27 @@ body { background: hotpink; font: 40px serif; }</style></head>
     await u.evaluate(() => window.__setVis("visible"));
     await sleep(300);
     ok(await overlayUp(u), "8 away + ON: back after the minutes prompts");
+  }
+
+  /* 8b. The countdown takes as long as it says on a page that's busy loading */
+  {
+    await B.storage.local.set({ sites: ["reddit.test"], mode: "every", seconds: 4, askOnReturn: false });
+    const t = await newTab();
+    await t.goto("http://reddit.test/");
+    await st(t, `return r.querySelector('.count').textContent`);
+    const took = await t.evaluate(async () => {
+      const t0 = performance.now();
+      // The page's own scripts hold everything up for 1 s, three times.
+      for (let i = 0; i < 3; i++) {
+        const end = performance.now() + 1000;
+        while (performance.now() < end);
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      return performance.now() - t0;
+    });
+    await sleep(1300);
+    ok((await st(t, `return r.querySelector('.count').textContent`)) === "✓",
+      `8b countdown of 4 s done on a busy page (${Math.round(took + 1300)} ms)`);
   }
 
   /* 9. Usage stats */
