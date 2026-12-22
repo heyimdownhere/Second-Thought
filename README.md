@@ -59,7 +59,7 @@ That's it. Everything else is optional, and changes save as you make them.
 - **Does "Nope" go back or close the tab?** If the tab has a previous page, it goes back. If you opened the site in a new tab, it closes the tab.
 - **Private windows:** Firefox only runs add-ons in private windows if you allow it (**Add-ons and themes → Second Thought → Run in Private Windows**). The pause screen works there, but nothing from private windows is saved, so it doesn't count toward your usage.
 - **How do I know it's working for a site?** Open the settings: the site's row says **Active**. If it says **Needs permission**, tap it and choose Allow. If it says **Not active · tap to fix**, tap it; if it still doesn't turn Active, please [open an issue](https://github.com/heyimdownhere/Second-Thought/issues).
-- **What counts as a visit?** Tapping Continue. Tapping "Nope" counts as turning back instead. Time is only counted while the site is on screen after you got in.
+- **What counts as a visit?** Tapping Continue. Tapping "Nope" counts as turning back instead. Time is only counted while the site is on screen after you got in. Two windows side by side count once.
 - **How is "time saved" worked out?** Each time you turned back × your average visit length (all the time you've spent ÷ all your visits). It's an estimate, and it shows "—" until you've made your first visit.
 
 ## Privacy

@@ -445,6 +445,8 @@
 
   /* ---------- countdown (runs only while the tab is visible) ---------- */
 
+  const MAX_TICK = 5000;
+
   function startCountdown(seconds) {
     const o = overlay;
     stopCountdown();
@@ -473,10 +475,11 @@
     if (!o || o.timer == null) return;
     const now = performance.now();
     const visible = document.visibilityState === "visible";
-    // Count time only if the tab was visible for the whole interval. The cap
-    // guards against throttled timers or a sleeping device.
+    // Count time only if the tab was visible for the whole interval. A page
+    // that's busy loading can hold ticks up for seconds, and that time counts
+    // too (or a 5 second wait takes 10). The cap is for a sleeping device.
     if (visible && o.wasVisible) {
-      o.remaining -= Math.min(now - o.lastTick, 500);
+      o.remaining -= Math.min(now - o.lastTick, MAX_TICK);
     }
     o.lastTick = now;
     o.wasVisible = visible;
@@ -571,7 +574,10 @@
 
   function beat() {
     if (holding || !heartbeatSite) return;
-    send({ type: "active", site: heartbeatSite, ms: takeElapsed() }).catch(() => {});
+    const ms = takeElapsed();
+    // `at`: when this slice of time ended, so the background can tell which
+    // moments were already counted by another window.
+    send({ type: "active", site: heartbeatSite, ms, at: Date.now() }).catch(() => {});
   }
 
   function startHeartbeat(site) {

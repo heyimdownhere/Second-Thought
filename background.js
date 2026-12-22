@@ -9,7 +9,8 @@
  * storage.local:   sites, seconds, message, mode, awayMinutes, turnedBack,
  *                  stats ({ day, dayVisits, dayMs, dayBack,
  *                           month, monthVisits, monthMs, monthBack,
- *                           allVisits, allMs }),
+ *                           allVisits, allMs,
+ *                           recent: [[start, end], ...] }),
  *                  "active:<site>" (last time a visible tab was on <site>)
  * Private windows: nothing from a private tab is ever written to
  * storage.local (Mozilla policy: private browsing data must not be stored).
@@ -170,10 +171,39 @@ const pad = (n) => String(n).padStart(2, "0");
 const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 const dayKey = (d) => `${monthKey(d)}-${pad(d.getDate())}`;
 
+// The parts of [start, end] that none of the `counted` stretches cover.
+function notCounted(counted, start, end) {
+  const parts = [];
+  for (const [from, to] of counted) {
+    if (to <= start || from >= end) continue;
+    if (from > start) parts.push([start, from]);
+    start = Math.max(start, to);
+  }
+  if (start < end) parts.push([start, end]);
+  return parts;
+}
+
+// Sorted, with touching or overlapping stretches joined.
+function joined(stretches) {
+  const out = [];
+  for (const [from, to] of [...stretches].sort((a, b) => a[0] - b[0])) {
+    const last = out[out.length - 1];
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
+// Stretches of time counted in the last two minutes are kept in `recent`:
+// two windows showing listed sites side by side report the same minute, and
+// it should count once. Reports are at most 45 s long, so that's enough.
+const RECENT_MS = 120_000;
+
 // Updates are queued so concurrent reports from several tabs don't
-// overwrite each other. `alsoSet` is written in the same storage call.
+// overwrite each other. `span` is a [start, end] stretch of on-screen time.
+// `alsoSet` is written in the same storage call.
 let statsQueue = Promise.resolve();
-function addStats(visits, ms, back = 0, alsoSet = {}) {
+function addStats(visits, span, back = 0, alsoSet = {}) {
   statsQueue = statsQueue
     .then(async () => {
       const { stats } = await browser.storage.local.get("stats");
@@ -190,12 +220,22 @@ function addStats(visits, ms, back = 0, alsoSet = {}) {
       if (s.month !== monthKey(now)) {
         Object.assign(s, { month: monthKey(now), monthVisits: 0, monthMs: 0, monthBack: 0 });
       }
+      if (span) {
+        // A stretch that ends later than now is from before the clock was set back.
+        const recent = (Array.isArray(s.recent) ? s.recent : [])
+          .filter(([, to]) => to > now - RECENT_MS && to <= now);
+        const fresh = notCounted(recent, ...span);
+        // Only what's after midnight belongs to today (and to this month).
+        const since = (t) => fresh.reduce((sum, [from, to]) => sum + Math.max(0, to - Math.max(from, t)), 0);
+        const [y, m, d] = [now.getFullYear(), now.getMonth(), now.getDate()];
+        s.dayMs = (s.dayMs || 0) + since(+new Date(y, m, d));
+        s.monthMs = (s.monthMs || 0) + since(+new Date(y, m, 1));
+        s.allMs = (s.allMs || 0) + since(0);
+        s.recent = joined([...recent, ...fresh]);
+      }
       s.dayVisits = (s.dayVisits || 0) + visits;
       s.monthVisits = (s.monthVisits || 0) + visits;
       s.allVisits += visits;
-      s.dayMs = (s.dayMs || 0) + ms;
-      s.monthMs = (s.monthMs || 0) + ms;
-      s.allMs = (s.allMs || 0) + ms;
       s.dayBack = (s.dayBack || 0) + back;
       s.monthBack = (s.monthBack || 0) + back;
       await browser.storage.local.set({ ...alsoSet, stats: s });
@@ -284,19 +324,23 @@ async function handleContinue(site, tabId, priv) {
   if (!sites.includes(site)) return;
   const writes = [];
   // Private tabs: nothing is written to storage.local (no stats either).
-  if (!priv) writes.push(addStats(1, 0, 0, { [activeKey(site)]: Date.now() }));
+  if (!priv) writes.push(addStats(1, null, 0, { [activeKey(site)]: Date.now() }));
   if (tabId != null) writes.push(browser.storage.session.set({ [allowKey(tabId)]: site }));
   await Promise.all(writes);
 }
 
-async function markActive(site, ms, priv) {
+async function markActive(site, ms, at, priv) {
   if (priv) return;
   const { sites } = await getSettings();
   if (sites.includes(site)) {
     // Time on screen and "last active" go out in one write.
     const active = { [activeKey(site)]: Date.now() };
     const slice = Number(ms);
-    if (slice > 0 && slice <= 60_000) await addStats(0, slice, 0, active);
+    if (slice > 0 && slice <= 60_000) {
+      const now = Date.now();
+      const end = at <= now && now - at < 60_000 ? at : now;
+      await addStats(0, [end - slice, end], 0, active);
+    }
     else await browser.storage.local.set(active);
   }
 }
@@ -306,7 +350,7 @@ async function handleNope(tabId, closeTab, priv) {
     const { turnedBack } = await browser.storage.local.get({ turnedBack: 0 });
     await Promise.all([
       browser.storage.local.set({ turnedBack: (Number(turnedBack) || 0) + 1 }),
-      addStats(0, 0, 1),
+      addStats(0, null, 1),
     ]);
   }
   if (closeTab) await closeTabSafely(tabId);
@@ -355,7 +399,7 @@ listen(browser.runtime.onMessage, "runtime.onMessage", (msg, sender) => {
     case "continue":
       return handleContinue(msg.site, tabId, priv);
     case "active":
-      return markActive(msg.site, msg.ms, priv);
+      return markActive(msg.site, msg.ms, msg.at, priv);
     case "nope":
       return handleNope(tabId, !!msg.close, priv);
     case "close":
