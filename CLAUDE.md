@@ -122,20 +122,20 @@ user asked; see `tools/store-screenshots.js`).
 
 ## To do (leftovers)
 
-Last updated 2026-12-02, after 1.2.1. Tick items off (or delete them) as they're done, and add new ones as they come up. Keep it short: this is what's still open, not a history.
+Last updated 2026-12-13 (AMO has 1.2.2 live). Tick items off (or delete them) as they're done, and add new ones as they come up. Keep it short: this is what's still open, not a history.
 
 **For the owner** (only they can do these):
 - [ ] **Try 1.2.1 on the phone** once Mozilla approves it. Settings: every site shows a green **Active**. Open a listed site in a new tab: the pause screen appears. Tap Continue and stay a minute: *Your usage* shows the visit and time. Tap Nope on another visit: *turned back* and *saved* go up. The Android pause screen was broken in 1.0.2 and 1.0.3 and fixed since, but it hasn't been confirmed on a real phone yet.
-- [ ] **Branch ruleset**: make **Real Firefox** a required check next to **Lint, test, build**, and confirm the ruleset itself is on (PR required, force pushes blocked). It's still a convention until then.
-- [ ] **Store page** (Developer Hub → Edit Product Page): paste the summary and description from "Store listing" below, and upload the screenshots in `store/` in the order listed there. The settings ones changed again in 1.2.1 to show **Active**.
-- [ ] **Store category**: not chosen yet. Suggested: *Social & Communication*, or leave "doesn't fit any category".
-- [ ] **README install link** (`addons.mozilla.org/firefox/addon/second-thoughts/`): open it once to confirm it works. It was built from the store's upload reply and never checked.
+- [ ] **Branch ruleset**: checked 2026-12-13: there is **no ruleset and no branch protection** on `main` at all. Create one as in "Branch protection" below, with **Lint, test, build** and **Real Firefox** as required checks.
+- [ ] **Store page** (Developer Hub → Edit Product Page): the summary and description are in (checked 2026-12-13 via the AMO API). Only 4 screenshots are up; upload the 6 in `store/` in the order listed there (the settings ones show **Active** since 1.2.1).
+- [x] **Store category**: set (*Privacy & Security* and *Social & Communication*, per the AMO API).
+- [x] **README install link**: checked 2026-12-13, it opens the public listing.
 
 **For Claude** (ask first where marked):
 - [ ] **Android coverage in CI** (ask first): run the add-on in Firefox for Android on an emulator. The Real Firefox test is desktop only, and desktop accepts things that broke Android. It's heavy (about 10 minutes) and can be flaky.
 - [ ] **Day-by-day turned back** (ask first): a per-day view of times turned back across the month, if that's what "daily per month" meant. It was asked and never answered; today and this month are what exist.
-- [ ] **Watch the Real Firefox test for flakiness.** It's green on Firefox 160 and 161 and gates every PR. If it flakes, find the cause rather than re-running.
-- [ ] **Small upkeep**: Dependabot isn't set up, so bump the actions' majors by hand when CI warns about them (`upload-artifact` went from v4 to v7 for the Node 20 warning).
+- [ ] **Watch the Real Firefox test for flakiness.** It flaked once (2026-12-06: the pause message read as empty). Cause: the card fades in from opacity 0 and WebDriver only reads visible text; the test now waits for the text. Keep watching; if it flakes again, find the cause rather than re-running.
+- [x] **Small upkeep**: Dependabot is set up (`.github/dependabot.yml`): one grouped PR a week for actions and one for the npm dev tools. Its first actions PR should bump `checkout` and `setup-node` from v5 to v7. Those PRs touch no add-on files, so merging them releases nothing.
 
 **Out of scope on purpose** (the owner's original brief; don't add): schedules or time windows, per-site settings, passwords, block sets, regex, keyword blocking, sync, and analytics beyond the usage totals already there.
 
@@ -159,6 +159,7 @@ tests/                 automated tests (npm test; not packaged);
                        tests/firefox/smoke.js is the real-Firefox test
 .github/workflows/     ci.yml: checks every PR; release.yml: releases merges to main
 .github/scripts/       next-version.mjs: picks the next release version
+.github/dependabot.yml weekly grouped update PRs for actions and dev tools
 ```
 
 The add-on is plain JS/HTML/CSS: no build step and no runtime dependencies. `package.json` only lists dev tools ([`web-ext`](https://github.com/mozilla/web-ext) and Playwright for the tests), and none of it is packaged.
