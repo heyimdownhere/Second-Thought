@@ -10,6 +10,7 @@ const vm = require("vm");
 const { chromium } = require("playwright");
 
 const ROOT = path.resolve(__dirname, "..");
+const BACKGROUND = require("../manifest.json").background.scripts;
 const OUT = process.env.SCREENSHOT_DIR;
 const shot = (page, name) => (OUT ? page.screenshot({ path: path.join(OUT, name) }) : null);
 let failures = 0;
@@ -95,7 +96,7 @@ function makeBg(openTabs = [], preset = {}, { android = false, broken = [], gran
   }
   Object.assign(browser.storage.local.data, preset);
   const ctx = vm.createContext({ browser, console, URL, Date: DateClass, Promise, setTimeout });
-  vm.runInContext(fs.readFileSync(path.join(ROOT, "background.js"), "utf8"), ctx);
+  for (const file of BACKGROUND) vm.runInContext(fs.readFileSync(path.join(ROOT, file), "utf8"), ctx);
   return { browser, L, granted, registered, closed, containsCalls };
 }
 
