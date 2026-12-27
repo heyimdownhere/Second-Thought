@@ -8,16 +8,12 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const { chromium } = require("playwright");
+const { ok, finish, todayKeys } = require("./helpers");
 
 const ROOT = path.resolve(__dirname, "..");
 const BACKGROUND = require("../manifest.json").background.scripts;
 const OUT = process.env.SCREENSHOT_DIR;
 const shot = (page, name) => (OUT ? page.screenshot({ path: path.join(OUT, name) }) : null);
-let failures = 0;
-const ok = (cond, name) => {
-  console.log(`${cond ? "PASS" : "FAIL"}  ${name}`);
-  if (!cond) failures++;
-};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ---------- fake browser for the background ---------- */
@@ -304,7 +300,7 @@ body { background: hotpink; font: 40px serif; }</style></head>
       },
       { src: content, sites }
     );
-    page.on("pageerror", (e) => { console.log("PAGEERROR", e.message); failures++; });
+    page.on("pageerror", (e) => ok(false, `no page errors (${e.message})`));
     return page;
   }
 
@@ -439,8 +435,6 @@ body { background: hotpink; font: 40px serif; }</style></head>
   /* dark screenshot */
   await B.storage.local.set({ mode: "every", message: "Do you actually want to scroll right now?" });
   const dctx = await browserApp.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2, colorScheme: "dark" });
-  // reuse route + tab plumbing by temporarily swapping context
-  const saved = context;
   await dctx.route("**/*", (route) => route.fulfill({ body: PAGE("x"), contentType: "text/html" }));
   const dpage = await dctx.newPage();
   await dpage.exposeFunction("__send", async (msg) => {
@@ -485,13 +479,11 @@ body { background: hotpink; font: 40px serif; }</style></head>
 
   /* 7b. A check reads each storage area once */
   {
-    const now = new Date(), pad = (n) => String(n).padStart(2, "0");
-    const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
     const tabs = [{ id: 70, url: "https://www.reddit.test/" }];
     const b = makeBg(tabs, {
       sites: ["reddit.test"], showStatsOnPause: true, mode: "away", awayMinutes: 1,
       "active:reddit.test": Date.now() - 90_000,
-      stats: { day: `${month}-${pad(now.getDate())}`, dayVisits: 2, dayMs: 60_000, month, monthVisits: 5, monthMs: 300_000 },
+      stats: { ...todayKeys(), dayVisits: 2, dayMs: 60_000, monthVisits: 5, monthMs: 300_000 },
     });
     await sleep(20);
     const { local, session } = b.browser.storage;
@@ -660,13 +652,10 @@ body { background: hotpink; font: 40px serif; }</style></head>
 
   /* 9c. Turned back today / this month, and the all-time average */
   {
-    const now = new Date(), pad = (n) => String(n).padStart(2, "0");
-    const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
-    const day = `${month}-${pad(now.getDate())}`;
     // Stats saved by 1.1.x: no back counts, no all-time totals.
     const b = makeBg([], {
       sites: ["reddit.test"],
-      stats: { day, dayVisits: 2, dayMs: 600_000, month, monthVisits: 4, monthMs: 1_200_000 },
+      stats: { ...todayKeys(), dayVisits: 2, dayMs: 600_000, monthVisits: 4, monthMs: 1_200_000 },
     });
     const msg = (m, tab = { id: 1 }) => b.L.msg[0](m, { tab });
     await msg({ type: "nope", close: false });
@@ -691,12 +680,9 @@ body { background: hotpink; font: 40px serif; }</style></head>
 
   /* 10. Usage on the pause screen (setting, off by default) */
   {
-    const now = new Date(), pad = (n) => String(n).padStart(2, "0");
-    const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
-    const day = `${month}-${pad(now.getDate())}`;
     await B.storage.local.set({
       seconds: 5, showStatsOnPause: false,
-      stats: { day, dayVisits: 3, dayMs: 42 * 60_000, month, monthVisits: 41, monthMs: 320 * 60_000 },
+      stats: { ...todayKeys(), dayVisits: 3, dayMs: 42 * 60_000, monthVisits: 41, monthMs: 320 * 60_000 },
     });
     const t = await newTab();
     await t.goto("http://reddit.test/");
@@ -721,6 +707,5 @@ body { background: hotpink; font: 40px serif; }</style></head>
   }
 
   await browserApp.close();
-  console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
-  process.exit(failures ? 1 : 0);
+  finish();
 })();
