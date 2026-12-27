@@ -202,7 +202,8 @@ body { background: hotpink; font: 40px serif; }</style></head>
     const local = b3.browser.storage.local;
     local.data["active:reddit.test"] = 0;
     let sets = local.calls.set;
-    await b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 10_000, at: Date.now() - 30_000 }, { tab: { id: 7 } });
+    // (31 s back: at exactly 30 it overlaps the stretch above when the clock ticks in between.)
+    await b3.L.msg[0]({ type: "active", site: "reddit.test", ms: 10_000, at: Date.now() - 31_000 }, { tab: { id: 7 } });
     ok(local.calls.set - sets === 1 && local.data.stats.dayMs === 40_000 && Date.now() - local.data["active:reddit.test"] < 1000,
       "heartbeat: time and last-active saved in one write");
     local.data["active:reddit.test"] = 0;
