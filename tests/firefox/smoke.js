@@ -64,6 +64,7 @@ async function main() {
   // 2. A tiny local "site" to pause.
   const server = http.createServer((req, res) => {
     res.setHeader("content-type", "text/html");
+    res.setHeader("content-security-policy", "default-src 'none'"); // must not block the pause screen's CSS
     res.end('<!doctype html><title>Test site</title><h1 id="real">The real page</h1>');
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -183,6 +184,8 @@ async function main() {
       await openSiteWithPause();
       if (!(await pageHidden())) throw new Error("the page isn't hidden behind the pause screen");
       const root = await shadow();
+      const screen = await root.findElement(By.css(".screen"));
+      if ((await screen.getCssValue("position")) !== "fixed") throw new Error("the site's CSP blocked the pause screen's CSS");
       // The card fades in from opacity 0, and WebDriver only reads visible
       // text, so read it once the fade is done (reading it at once made the
       // message come back empty now and then).

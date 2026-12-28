@@ -11,16 +11,14 @@
   if (window.__secondThought) return;
   window.__secondThought = true;
 
-  const DEFAULT_MESSAGE = "Is this really needed?";
   const RING_RADIUS = 54;
   const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
   let holding = false; // page hidden + media held
-  let overlay = null; // { host, root, els, timer, ... }
+  let overlay = null; // { host, els, info, timer, ... }
   let heartbeatSite = null;
   let askOnReturn = false; // "Ask again when I switch back to the tab"
   let savedRootStyle = null;
-  let mediaSweep = null;
   const heldMedia = new Map(); // element -> { muted, resume }
 
   const send = (msg) => browser.runtime.sendMessage(msg);
@@ -29,36 +27,31 @@
 
   function whenRoot(fn) {
     if (document.documentElement) return fn();
-    const mo = new MutationObserver(() => {
-      if (document.documentElement) {
-        mo.disconnect();
-        fn();
-      }
-    });
-    mo.observe(document, { childList: true });
+    new MutationObserver((_, observer) => {
+      if (!document.documentElement) return;
+      observer.disconnect();
+      fn();
+    }).observe(document, { childList: true });
   }
 
   // Inline !important styles on <html>, set through CSSOM, so a strict page
   // CSP can't block them and site stylesheets can't override them.
   function hidePage() {
     const st = document.documentElement.style;
-    if (!savedRootStyle) {
-      savedRootStyle = ["visibility", "overflow"].map((p) => [
-        p,
-        st.getPropertyValue(p),
-        st.getPropertyPriority(p),
-      ]);
-    }
+    savedRootStyle ??= ["visibility", "overflow"].map((prop) => [
+      prop,
+      st.getPropertyValue(prop),
+      st.getPropertyPriority(prop),
+    ]);
     st.setProperty("visibility", "hidden", "important");
     st.setProperty("overflow", "hidden", "important");
   }
 
   function showPage() {
     if (!savedRootStyle || !document.documentElement) return;
-    const st = document.documentElement.style;
     for (const [prop, value, priority] of savedRootStyle) {
-      if (value) st.setProperty(prop, value, priority);
-      else st.removeProperty(prop);
+      // An empty value removes the property.
+      document.documentElement.style.setProperty(prop, value, priority);
     }
     savedRootStyle = null;
   }
@@ -77,14 +70,26 @@
     if (!el.paused) el.pause();
   }
 
-  // Media events (play, volumechange…) don't cross shadow root boundaries,
-  // so each shadow root found gets its own listeners.
+  // Media events don't cross shadow root boundaries, so each shadow root found
+  // gets its own listeners.
   const MEDIA_EVENTS = ["play", "playing", "volumechange"];
-  const shadowRoots = new Set(); // shadow roots with listeners on them
   const WALK_MIN = 1000; // ms between walks for shadow roots…
   const WALK_MAX = 5000; // …stretched up to this when a walk is slow
+  const shadowRoots = new Set(); // shadow roots with listeners on them
+  let mediaSweep = null;
+  let mediaHold = null; // aborting it removes every listener below
   let lastWalk = 0;
   let walkEvery = WALK_MIN;
+
+  function listenForMedia(target) {
+    for (const type of MEDIA_EVENTS) {
+      target.addEventListener(type, onMediaEvent, { capture: true, signal: mediaHold.signal });
+    }
+  }
+
+  function onMediaEvent(e) {
+    if (e.target instanceof HTMLMediaElement) holdMedia(e.target);
+  }
 
   function holdAll(root) {
     for (const el of root.querySelectorAll("video, audio")) holdMedia(el);
@@ -96,10 +101,10 @@
   function walkShadowRoots(root) {
     for (const el of root.querySelectorAll("*")) {
       const sr = el.openOrClosedShadowRoot || el.shadowRoot;
-      if (!sr || (overlay && el === overlay.host)) continue;
+      if (!sr || el === overlay?.host) continue;
       if (!shadowRoots.has(sr)) {
         shadowRoots.add(sr);
-        for (const type of MEDIA_EVENTS) sr.addEventListener(type, onMediaEvent, true);
+        listenForMedia(sr);
       }
       holdAll(sr);
       walkShadowRoots(sr);
@@ -121,39 +126,25 @@
       // Ignore odd documents.
     }
   }
-  // Pages build most of their players while loading: look then too.
-  const fullSweep = () => sweepMedia(true);
-
-  function onMediaEvent(e) {
-    if (!holding) return;
-    const el = e.target;
-    if (el instanceof HTMLMediaElement) holdMedia(el);
-  }
 
   function startMediaHold() {
-    for (const type of MEDIA_EVENTS) window.addEventListener(type, onMediaEvent, true);
-    document.addEventListener("DOMContentLoaded", fullSweep);
-    window.addEventListener("load", fullSweep);
+    mediaHold = new AbortController();
+    listenForMedia(window);
+    // Pages build most of their players while loading: look then too.
+    const fullSweep = () => sweepMedia(true);
+    document.addEventListener("DOMContentLoaded", fullSweep, { signal: mediaHold.signal });
+    window.addEventListener("load", fullSweep, { signal: mediaHold.signal });
     fullSweep();
     mediaSweep = setInterval(sweepMedia, 250);
   }
 
   function releaseMedia() {
     clearInterval(mediaSweep);
-    mediaSweep = null;
-    for (const type of MEDIA_EVENTS) {
-      window.removeEventListener(type, onMediaEvent, true);
-      for (const sr of shadowRoots) sr.removeEventListener(type, onMediaEvent, true);
-    }
+    mediaHold.abort();
     shadowRoots.clear();
-    document.removeEventListener("DOMContentLoaded", fullSweep);
-    window.removeEventListener("load", fullSweep);
-    for (const [el, rec] of heldMedia) {
-      el.muted = rec.muted;
-      if (rec.resume) {
-        const p = el.play();
-        if (p && p.catch) p.catch(() => {});
-      }
+    for (const [el, { muted, resume }] of heldMedia) {
+      el.muted = muted;
+      if (resume) el.play().catch(() => {});
     }
     heldMedia.clear();
   }
@@ -177,7 +168,7 @@
 
   /* ---------- the pause screen ---------- */
 
-  // "Pause screen size" setting: multiplies every size on the pause screen.
+  // The "Pause screen size" setting.
   const SIZES = { small: 0.7, medium: 0.85, large: 1, xl: 1.15 };
 
   const CSS = `
@@ -187,11 +178,9 @@
       --bg: #f5f3ee; --fg: #1c1b1f; --muted: #6b6870; --track: #e2ded5;
       --accent: #4b49c8; --accent-fg: #ffffff; --ghost: rgba(28,27,31,.06);
       /* Every size is a multiple of --u, 1% of the screen's width (capped by
-         its height, for landscape and desktop), so the pause screen fills
-         most of the screen on any device, zoom or site viewport and resizes
-         itself on rotation. Plain px would shrink on sites without a mobile
-         viewport, which phones lay out about 980px wide and scale down.
-         --scale comes from the "Pause screen size" setting. */
+         its height, for landscape and desktop). Plain px would shrink on
+         sites without a mobile viewport, which phones lay out about 980px
+         wide and scale down. --scale is the "Pause screen size" setting. */
       --u: calc(min(1vw, .55vh) * var(--scale, 1));
       position: fixed; inset: 0;
       display: flex; align-items: center; justify-content: center;
@@ -199,10 +188,9 @@
       overflow: auto; overscroll-behavior: contain;
       background: var(--bg); color: var(--fg);
       font: calc(var(--u) * 4.4)/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      -webkit-font-smoothing: antialiased; text-align: center;
+      text-align: center;
     }
-    /* Coming from a site whose background differs (say a dark site and a
-       light pause screen): ease from its color instead of a hard cut. The
+    /* Eases from the site's background color instead of a hard cut. The
        screen stays opaque throughout, so nothing of the page shows. */
     .screen.fade { animation: bg-in .14s ease-out; }
     @keyframes bg-in { from { background-color: var(--from); } }
@@ -245,7 +233,6 @@
       border-radius: calc(var(--u) * 4);
       font: inherit; font-size: calc(var(--u) * 5); font-weight: 600;
       display: flex; align-items: center; justify-content: center;
-      -webkit-tap-highlight-color: transparent;
       transition: transform .1s ease, opacity .4s ease, background-color .2s ease;
     }
     button:active { transform: scale(.98); }
@@ -278,11 +265,9 @@
   // ever parsed as markup).
   function h(tag, attrs, ...children) {
     const svg = tag === "svg" || tag === "circle";
-    const el = svg
-      ? document.createElementNS("http://www.w3.org/2000/svg", tag)
-      : document.createElement(tag);
-    for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
-    for (const c of children) el.append(c);
+    const el = document.createElementNS(`http://www.w3.org/${svg ? "2000/svg" : "1999/xhtml"}`, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    el.append(...children);
     return el;
   }
 
@@ -293,118 +278,95 @@
     return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
   }
 
-  // "Today 3 visits · 42m | This month 41 visits · 5h 20m", only when the
-  // "Show on the pause screen" setting is on (the background sends usage).
+  // "Today 3 visits · 42m | This month 41 visits · 5h 20m". The background only
+  // sends usage when the "Show on the pause screen" setting is on.
   function usageRow(u) {
-    if (!u) return "";
     const cell = (label, visits, ms) =>
-      h(
-        "div",
-        null,
-        h("span", null, label),
-        h("b", null, `${visits} ${visits === 1 ? "visit" : "visits"} · ${formatDuration(ms)}`)
-      );
-    return h(
-      "div",
-      { class: "usage" },
-      cell("Today", u.dayVisits || 0, u.dayMs || 0),
-      cell("This month", u.monthVisits || 0, u.monthMs || 0)
-    );
+      h("div", {},
+        h("span", {}, label),
+        h("b", {}, `${visits} ${visits === 1 ? "visit" : "visits"} · ${formatDuration(ms)}`));
+    return h("div", { class: "usage" },
+      cell("Today", u.dayVisits, u.dayMs),
+      cell("This month", u.monthVisits, u.monthMs));
   }
 
   function buildScreen(info) {
     const circle = (cls) => h("circle", { class: cls, cx: "60", cy: "60", r: String(RING_RADIUS) });
-    return h(
-      "div",
-      { class: "screen", role: "dialog", "aria-modal": "true", "aria-labelledby": "msg" },
-      h(
-        "div",
-        { class: "card" },
-        h("p", { class: "site" }),
-        h("h1", { id: "msg" }),
-        h(
-          "div",
-          { class: "ring", role: "timer", "aria-live": "off" },
+    return h("div", { class: "screen", role: "dialog", "aria-modal": "true", "aria-labelledby": "msg" },
+      h("div", { class: "card" },
+        h("p", { class: "site" }, info.site),
+        h("h1", { id: "msg" }, info.message),
+        h("div", { class: "ring", role: "timer", "aria-live": "off" },
           h("svg", { viewBox: "0 0 120 120", "aria-hidden": "true" }, circle("track"), circle("bar")),
-          h("span", { class: "count" })
-        ),
-        usageRow(info.usage),
+          h("span", { class: "count" })),
+        info.usage ? usageRow(info.usage) : "",
         h("button", { class: "nope", type: "button" }, "Nope, take me back"),
-        h("button", { class: "continue", type: "button", tabindex: "-1" }, "Continue"),
-        h("p", { class: "hint" })
-      )
-    );
+        h("button", { class: "continue", type: "button" }, "Continue"),
+        h("p", { class: "hint" })));
   }
 
   function showOverlay(info) {
     if (overlay) return;
 
-    const host = document.createElement("second-thought");
-    const hs = host.style;
-    for (const [prop, value] of [
-      ["all", "initial"],
-      ["display", "block"],
-      ["position", "fixed"],
-      ["inset", "0"],
-      ["z-index", "2147483647"],
-      ["visibility", "visible"],
-      ["opacity", "1"],
-      ["pointer-events", "auto"],
-    ]) {
-      hs.setProperty(prop, value, "important");
-    }
     // Theme setting: "dark", "light", or "auto" (follow the system).
     const dark =
       info.theme === "dark" ||
       (info.theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-    hs.setProperty("background", dark ? "#141317" : "#f5f3ee", "important");
 
-    const root = host.attachShadow({ mode: "closed" });
-    const style = document.createElement("style");
-    style.textContent = CSS;
-    root.appendChild(style);
-    root.appendChild(buildScreen(info));
-    const screen = root.querySelector(".screen");
-    if (dark) screen.classList.add("dark");
+    // Inline !important, so the site's own CSS can't hide or cover the host.
+    const host = document.createElement("second-thought");
+    for (const [prop, value] of Object.entries({
+      all: "initial",
+      display: "block",
+      position: "fixed",
+      inset: "0",
+      "z-index": "2147483647",
+      visibility: "visible",
+      opacity: "1",
+      "pointer-events": "auto",
+      background: dark ? "#141317" : "#f5f3ee",
+    })) {
+      host.style.setProperty(prop, value, "important");
+    }
+
+    const screen = buildScreen(info);
+    screen.classList.toggle("dark", dark);
     screen.style.setProperty("--scale", String(SIZES[info.size] || 1));
     const from = siteBackground();
     if (from) {
       screen.style.setProperty("--from", from);
       screen.classList.add("fade");
     }
+    const style = document.createElement("style");
+    // textContent, not append(): that's what makes Firefox treat the CSS as the
+    // add-on's, so the site's CSP can't block it.
+    style.textContent = CSS;
+    host.attachShadow({ mode: "closed" }).append(style, screen);
 
-    const $ = (sel) => root.querySelector(sel);
+    const $ = (sel) => screen.querySelector(sel);
     const els = {
       card: $(".card"),
-      site: $(".site"),
-      msg: $("h1"),
       bar: $(".bar"),
       count: $(".count"),
       nope: $(".nope"),
       cont: $(".continue"),
       hint: $(".hint"),
     };
-    els.site.textContent = info.site || location.hostname;
-    els.msg.textContent = info.message || DEFAULT_MESSAGE;
-
+    els.nope.addEventListener("click", onNope);
+    els.cont.addEventListener("click", onContinue);
     // Keep keystrokes from reaching the page's own shortcuts.
     for (const type of ["keydown", "keyup", "keypress"]) {
       host.addEventListener(type, (e) => e.stopPropagation());
     }
 
-    els.nope.addEventListener("click", onNope);
-    els.cont.addEventListener("click", onContinue);
-
-    overlay = { host, root, els, info, timer: null, shownAt: 0 };
-
+    overlay = { host, els, info, timer: null, shownAt: 0 };
     document.documentElement.appendChild(host);
     keepOnTop();
     startCountdown(Math.max(1, Number(info.seconds) || 10));
   }
 
-  // The color the page shows behind the hidden content (its <html>
-  // background, or else <body>'s), if it's fully opaque. Anything else
-  // (transparent, translucent, images only) gets no fade.
+  // The page's background color (<html>'s, or else <body>'s) if it's fully
+  // opaque. Anything else gets no fade.
   function siteBackground() {
     try {
       for (const el of [document.documentElement, document.body]) {
@@ -424,20 +386,16 @@
   let keeper = null;
   function keepOnTop() {
     keeper = new MutationObserver(() => {
-      if (!overlay) return;
       const html = document.documentElement;
-      if (html && html.lastElementChild !== overlay.host) {
-        html.appendChild(overlay.host);
-      }
+      if (html && html.lastElementChild !== overlay.host) html.appendChild(overlay.host);
     });
-    keeper.observe(document, { childList: true, subtree: false });
+    keeper.observe(document, { childList: true });
     keeper.observe(document.documentElement, { childList: true });
   }
 
   function removeOverlay() {
     if (!overlay) return;
-    if (keeper) keeper.disconnect();
-    keeper = null;
+    keeper.disconnect();
     stopCountdown();
     overlay.host.remove();
     overlay = null;
@@ -464,7 +422,6 @@
   }
 
   function stopCountdown() {
-    if (!overlay) return;
     clearInterval(overlay.timer);
     overlay.timer = null;
     document.removeEventListener("visibilitychange", tick);
@@ -500,7 +457,7 @@
     const o = overlay;
     stopCountdown();
     o.remaining = 0;
-    renderCountdown();
+    renderCountdown(); // empties the ring
     o.els.count.textContent = "✓";
     o.els.card.classList.add("done");
     o.els.cont.classList.add("shown");
@@ -528,8 +485,8 @@
     o.leaving = true;
     o.els.nope.style.opacity = "0.6";
 
-    // Pausing on a tab you switched back to: "back" would usually just be
-    // another page of the same site, so leave by closing the tab instead.
+    // In a tab you switched back to, "back" is usually another page of the
+    // same site, so close the tab instead.
     const canGoBack = !o.info.returning && history.length > 1;
     try {
       await send({ type: "nope", close: !canGoBack });
@@ -539,7 +496,7 @@
     if (!canGoBack) return; // the background script closes the tab
 
     // history.back() can stay inside this document (when the site pushed
-    // its own entries) or do nothing. In those cases, close the tab instead.
+    // its own entries) or do nothing. Then close the tab after all.
     let unloading = false;
     const markUnloading = () => (unloading = true);
     window.addEventListener("beforeunload", markUnloading, { once: true });
@@ -581,7 +538,6 @@
   }
 
   function startHeartbeat(site) {
-    if (!site) return;
     startCounting();
     if (heartbeatSite) return; // listeners already set up
     heartbeatSite = site;
@@ -589,18 +545,18 @@
     const beatIfVisible = () => {
       if (document.visibilityState === "visible") beat();
     };
-    beatIfVisible();
-    setInterval(beatIfVisible, 30_000);
-    window.addEventListener("pagehide", () => {
+    const lastBeat = () => {
       beat();
       countingSince = null;
-    });
+    };
+    beatIfVisible();
+    setInterval(beatIfVisible, 30_000);
+    window.addEventListener("pagehide", lastBeat);
 
     document.addEventListener("visibilitychange", () => {
       if (holding) return;
       if (document.visibilityState === "hidden") {
-        beat();
-        countingSince = null;
+        lastBeat();
         // Hide now, so the page can't flash before the check on return.
         if (askOnReturn) hidePage();
       } else {
@@ -610,15 +566,14 @@
   }
 
   async function checkOnReturn() {
-    let res = null;
+    let res = {};
     try {
-      res = await send({ type: "check", host: location.hostname, reason: "return" });
+      res = await askBackground("return");
     } catch {
       // Extension unreachable: just show the page.
     }
-    if (res && typeof res.askOnReturn === "boolean") askOnReturn = res.askOnReturn;
     if (holding || document.visibilityState !== "visible") return;
-    if (res && res.prompt) {
+    if (res.prompt) {
       hold();
       showOverlay({ ...res, returning: true });
     } else {
@@ -639,22 +594,28 @@
 
   /* ---------- deciding ---------- */
 
+  // Whether this visit needs a pause, and what the pause screen should show.
+  async function askBackground(reason) {
+    const res = (await send({ type: "check", host: location.hostname, reason })) || {};
+    if (typeof res.askOnReturn === "boolean") askOnReturn = res.askOnReturn;
+    return res;
+  }
+
   async function check() {
     hold();
     let res;
     try {
-      res = await send({ type: "check", host: location.hostname });
+      res = await askBackground("load");
     } catch {
       // Can't reach the extension (e.g. it was just updated). Err on the
       // side of pausing; Continue still works without the background.
-      res = { prompt: true, site: location.hostname, seconds: 10, message: DEFAULT_MESSAGE };
+      res = { prompt: true, site: location.hostname, seconds: 10, message: "Is this really needed?" };
     }
-    if (res && typeof res.askOnReturn === "boolean") askOnReturn = res.askOnReturn;
-    if (res && res.prompt) {
+    if (res.prompt) {
       showOverlay(res);
     } else {
       release();
-      if (res && res.site) startHeartbeat(res.site);
+      if (res.site) startHeartbeat(res.site);
     }
   }
 

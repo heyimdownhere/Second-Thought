@@ -1,32 +1,15 @@
 # Release: runs on every push to main (i.e. every merged PR), or by hand from
 # Actions → Release → Run workflow (desktop github.com only).
 #
-# .github/scripts/release-plan.sh decides what to do:
-#   release  the add-on (manifest.json, background.js, content/, options/,
-#            icons/) changed since the latest vX.Y.Z tag: full release
-#   store    nothing new, but the latest release never reached the store:
-#            resubmit just that version to addons.mozilla.org
-#   none     nothing to do (docs/test/workflow-only merges)
+# .github/scripts/release-plan.sh decides between a full release, retrying just
+# the store upload, and nothing. A full release re-runs CI, picks the version
+# (.github/scripts/next-version.mjs), tags the commit, publishes a GitHub
+# Release with the zip and submits it to addons.mozilla.org. After a successful
+# submission the release gets an amo-submitted.txt marker; without one, a re-run
+# or the next merge retries the store upload.
 #
-# A full release:
-# 1. Re-runs lint, tests and build (the CI workflow).
-# 2. Picks the version (.github/scripts/next-version.mjs): manifest.json's
-#    version if it's above the latest vX.Y.Z tag (a manual bump, e.g. 1.1.0),
-#    otherwise the latest tag + 1 patch (1.0.3 -> 1.0.4).
-# 3. Builds with that version, tags the commit vX.Y.Z, publishes a GitHub
-#    Release with the zip, and submits it to addons.mozilla.org if the
-#    AMO_JWT_ISSUER / AMO_JWT_SECRET secrets are set.
-# 4. After a successful submission, attaches an amo-submitted.txt marker to
-#    the GitHub Release.
-#
-# If only the store step fails (say, Mozilla wants a new agreement accepted),
-# the tag and GitHub Release already exist but there's no marker. Re-running
-# the failed job (or the next merge to main) then retries only the store
-# upload. No manual upload needed.
-#
-# The picked version is stamped into the built manifest only; it isn't
-# committed back, because main only accepts changes through pull requests.
-# The tags are the record of what was released.
+# The version is stamped into the built manifest only, not committed back,
+# because main only takes pull requests. The tags are the record.
 name: Release
 
 on:

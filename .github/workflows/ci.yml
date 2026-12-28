@@ -1,12 +1,7 @@
-# Checks every pull request into main:
-#   "Lint, test, build"  lint, the automated tests (Chromium, faked
-#                        browser.*), and the build
-#   "Real Firefox"       loads the built add-on into real desktop Firefox and
-#                        walks through the main journey (tests/firefox/)
-# Make both required status checks for main (see CLAUDE.md, "Releasing"), so a
-# PR can only merge when they pass.
-# The release workflow also runs this before publishing, but only the first
-# job: the PR already passed Real Firefox before it could be merged.
+# Checks every pull request into main. Both jobs should be required status
+# checks (see "Branch ruleset" in CLAUDE.md). The release workflow runs this
+# again before publishing, but only the first job: the PR already passed Real
+# Firefox.
 name: CI
 
 on:

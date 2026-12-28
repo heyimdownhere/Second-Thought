@@ -6,13 +6,9 @@ const { spawnSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { ok, finish } = require("./helpers");
 
 const SCRIPT = path.resolve(__dirname, "../.github/scripts/release-plan.sh");
-let failures = 0;
-const ok = (cond, name) => {
-  console.log(`${cond ? "PASS" : "FAIL"}  ${name}`);
-  if (!cond) failures++;
-};
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "release-plan-"));
 const binDir = path.join(tmp, "bin");
@@ -107,5 +103,4 @@ console.log("# release plan");
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
-process.exit(failures ? 1 : 0);
+finish();

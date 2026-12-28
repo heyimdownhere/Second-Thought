@@ -1,22 +1,11 @@
 "use strict";
 
-/* Second Thought: settings (also the toolbar popup). Every change saves itself. */
+/*
+ * Second Thought: settings (also the toolbar popup). Every change saves itself.
+ * DEFAULTS and the helpers it shares with the background are in shared.js.
+ */
 
-const DEFAULTS = {
-  sites: [],
-  seconds: 10,
-  message: "Is this really needed?",
-  mode: "every",
-  awayMinutes: 15,
-  askOnRestore: true,
-  askOnReturn: false,
-  showStatsOnPause: false,
-  theme: "auto", // "auto" | "light" | "dark"
-  size: "large", // pause screen: "small" | "medium" | "large" | "xl"
-  turnedBack: 0,
-  stats: {},
-};
-const PRESETS = [5, 10, 30, 60];
+const PRESET_SECONDS = [5, 10, 30, 60];
 const MESSAGES = [
   "Is this really needed?",
   "What were you about to do instead?",
@@ -25,134 +14,108 @@ const MESSAGES = [
   "Take a breath. Do you really want this?",
 ];
 const CUSTOM = "custom";
+const SAVE_DELAY = 600; // ms after the last keystroke
 
-// Apply the last-used theme right away (localStorage is synchronous), so
-// the popup doesn't flash the wrong colors before storage.local loads.
+// The last-used theme is also in localStorage, which is synchronous: applying
+// it right away keeps the popup from flashing the wrong colors.
 function applyTheme(theme) {
-  const t = theme === "light" || theme === "dark" ? theme : "auto";
-  if (t === "auto") document.documentElement.removeAttribute("data-theme");
-  else document.documentElement.setAttribute("data-theme", t);
+  document.documentElement.dataset.theme = theme;
   try {
-    localStorage.setItem("theme", t);
+    localStorage.setItem("theme", theme);
   } catch {
     // Storage unavailable; the theme still applies for this view.
   }
 }
 try {
-  applyTheme(localStorage.getItem("theme"));
+  applyTheme(localStorage.getItem("theme") || DEFAULTS.theme);
 } catch {
-  // ignore
+  // Storage unavailable: "auto" until the settings load.
 }
 
 const $ = (id) => document.getElementById(id);
-const els = {
-  form: $("add-form"),
-  siteInput: $("site-input"),
-  siteError: $("site-error"),
-  list: $("site-list"),
-  empty: $("sites-empty"),
-  presets: [...document.querySelectorAll("[data-seconds]")],
-  customToggle: $("custom-toggle"),
-  customRow: $("custom-row"),
-  custom: $("custom-seconds"),
-  messageChoice: $("message-choice"),
-  message: $("message"),
-  modes: [...document.querySelectorAll('input[name="mode"]')],
-  awayMinutes: $("away-minutes"),
-  askRestore: $("ask-restore"),
-  askReturn: $("ask-return"),
-  showStats: $("show-stats"),
-  themes: [...document.querySelectorAll("[data-theme-choice]")],
-  sizes: [...document.querySelectorAll("[data-size-choice]")],
-  counter: $("counter"),
-  visitsDay: $("visits-day"),
-  visitsDayUnit: $("visits-day-unit"),
-  visitsMonth: $("visits-month"),
-  visitsMonthUnit: $("visits-month-unit"),
-  timeDay: $("time-day"),
-  timeMonth: $("time-month"),
-  backDay: $("back-day"),
-  backMonth: $("back-month"),
-  savedDay: $("saved-day"),
-  savedMonth: $("saved-month"),
-  savedNote: $("saved-note"),
-  toast: $("toast"),
-};
 
-let state = { ...DEFAULTS };
+let state = { ...DEFAULTS, stats: {} };
 let granted = new Set(); // sites whose host permission is granted
 let registered = null; // sites whose pause script is registered (null: can't tell)
-let starting = new Set(); // granted sites being (re)registered right now
+const starting = new Set(); // granted sites being (re)registered right now
 
 /* ---------- helpers ---------- */
 
-function patternFor(site) {
-  return /^\d{1,3}(\.\d{1,3}){3}$/.test(site) ? `*://${site}/*` : `*://*.${site}/*`;
-}
-
 // "https://www.reddit.com/r/foo" -> "reddit.com". Returns null if unusable.
 function normalizeSite(raw) {
-  let s = String(raw || "").trim().toLowerCase();
-  if (!s) return null;
-  s = s.replace(/^\*\./, "");
+  let s = raw.trim().toLowerCase().replace(/^\*\./, "");
   if (!/^[a-z][a-z0-9+.-]*:\/\//.test(s)) s = "http://" + s;
-  let host;
+  let url;
   try {
-    const url = new URL(s);
-    if (!/^https?:$/.test(url.protocol)) return null;
-    host = url.hostname;
+    url = new URL(s);
   } catch {
     return null;
   }
-  host = host.replace(/\.$/, "").replace(/^www\d*\./, "");
+  if (!/^https?:$/.test(url.protocol)) return null;
+  const host = url.hostname.replace(/\.$/, "").replace(/^www\d*\./, "");
   if (!/^[a-z0-9.-]+$/.test(host)) return null; // also rejects IPv6
   if (!host.includes(".") && host !== "localhost") return null;
-  if (host.split(".").some((part) => !part)) return null;
-  return host;
+  return host.split(".").every(Boolean) ? host : null;
 }
 
-const save = (values) => browser.storage.local.set(values).then(() => toast("Saved"));
+function save(key, value) {
+  state[key] = value;
+  browser.storage.local.set({ [key]: value }).then(() => toast("Saved"));
+}
 
-function debounce(fn, ms) {
-  let t;
-  const run = (...args) => {
-    clearTimeout(t);
-    t = setTimeout(() => fn(...args), ms);
-  };
-  run.flush = (...args) => {
-    clearTimeout(t);
-    fn(...args);
-  };
-  return run;
+// Calls `saveNow` once typing stops, or when the field is left (followed by
+// `render`, to show the saved value if what was typed isn't valid).
+function saveWhileTyping(input, saveNow, render) {
+  let timer;
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(saveNow, SAVE_DELAY);
+  });
+  input.addEventListener("blur", () => {
+    clearTimeout(timer);
+    saveNow();
+    render();
+  });
+}
+
+function numberField(input, key, render) {
+  saveWhileTyping(input, () => {
+    const n = Number(input.value);
+    const valid = Number.isInteger(n) && n >= Number(input.min) && n <= Number(input.max);
+    input.setAttribute("aria-invalid", String(!valid));
+    if (valid && n !== state[key]) save(key, n);
+  }, render);
+}
+
+function showNumber(input, key) {
+  if (document.activeElement === input) return;
+  input.value = String(state[key]);
+  input.removeAttribute("aria-invalid");
 }
 
 let toastTimer;
 function toast(text) {
-  els.toast.textContent = text;
-  els.toast.classList.add("show");
+  $("toast").textContent = text;
+  $("toast").classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toast.classList.remove("show"), 1600);
-}
-
-function clampInt(value, min, max) {
-  const n = Number(value);
-  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+  toastTimer = setTimeout(() => $("toast").classList.remove("show"), 1600);
 }
 
 /* ---------- sites ---------- */
 
 function showSiteError(text) {
-  els.siteError.textContent = text;
-  els.siteError.hidden = !text;
-  els.siteInput.setAttribute("aria-invalid", text ? "true" : "false");
+  $("site-error").textContent = text;
+  $("site-error").hidden = !text;
+  $("site-input").setAttribute("aria-invalid", String(!!text));
 }
 
-function onAdd(e) {
+async function onAdd(e) {
   e.preventDefault();
-  const site = normalizeSite(els.siteInput.value);
+  const input = $("site-input");
+  const site = normalizeSite(input.value);
   if (!site) {
-    showSiteError(els.siteInput.value.trim() ? "That doesn't look like a site. Try something like reddit.com." : "");
-    els.siteInput.focus();
+    showSiteError(input.value.trim() ? "That doesn't look like a site. Try something like reddit.com." : "");
+    input.focus();
     return;
   }
   if (state.sites.includes(site)) {
@@ -177,72 +140,64 @@ function onAdd(e) {
   const asked = browser.permissions.request({ origins: [patternFor(site)] });
 
   state.sites = next;
-  els.siteInput.value = "";
+  input.value = "";
   showSiteError("");
   renderSites();
   for (const s of covered) dropSiteData(s);
 
-  Promise.all([saved, asked]).then(
-    async ([, ok]) => {
-      if (ok) {
-        granted.add(site);
-        await activate(site);
-      }
-      renderSites();
-      toast(ok ? `Added ${site}` : `${site} needs permission`);
-    },
-    () => refreshPermissions().then(() => toast(`${site} needs permission`))
-  );
-}
-
-// The background also re-syncs on the permission event, but Firefox for
-// Android doesn't reliably deliver it, so tell it directly too. Resolves
-// once the background has finished (or can't be reached).
-async function askBackgroundToSync() {
+  let ok = false;
   try {
-    await browser.runtime.sendMessage({ type: "sync" });
+    [, ok] = await Promise.all([saved, asked]);
   } catch {
-    // runtime unavailable (tests) or background unreachable; the permission
-    // event and the background's own re-sync on wake-up still cover it.
+    await refreshPermissions();
   }
+  if (ok) {
+    granted.add(site);
+    await activate([site]);
+  }
+  toast(ok ? `Added ${site}` : `${site} needs permission`);
 }
 
 // Which sites really have their pause script registered right now.
 async function loadRegistered() {
   try {
     const scripts = await browser.scripting.getRegisteredContentScripts();
-    return new Set(
-      scripts.map((x) => x.id).filter((id) => id.startsWith("site:")).map((id) => id.slice("site:".length))
-    );
+    return new Set(scripts.map((x) => x.id.slice(SCRIPT_PREFIX.length)));
   } catch {
     return null; // can't tell, so don't show a worrying state
   }
 }
 
-// Registers a granted site's pause script and shows "Starting…" meanwhile.
-async function activate(site) {
-  starting.add(site);
-  renderSites();
-  await askBackgroundToSync();
-  registered = await loadRegistered();
-  starting.delete(site);
+async function loadGranted(origins) {
+  return new Set(await grantedSites(state.sites, origins).catch(() => []));
 }
 
-function grant(site) {
-  browser.permissions.request({ origins: [patternFor(site)] }).then(async (ok) => {
-    if (ok) {
-      granted.add(site);
-      await activate(site);
-      renderSites();
-      toast(`${site} is ready`);
-    }
-  });
+// Registers the pause script of granted sites, showing "Starting…" meanwhile.
+// The background also re-syncs on the permission event, but Firefox for
+// Android doesn't reliably deliver it, so tell it directly too.
+async function activate(sites) {
+  for (const site of sites) starting.add(site);
+  renderSites();
+  try {
+    await browser.runtime.sendMessage({ type: "sync" });
+  } catch {
+    // Background unreachable; its own re-sync on wake-up still covers it.
+  }
+  registered = await loadRegistered();
+  for (const site of sites) starting.delete(site);
+  renderSites();
+}
+
+async function grant(site) {
+  if (!(await browser.permissions.request({ origins: [patternFor(site)] }))) return;
+  granted.add(site);
+  await activate([site]);
+  toast(`${site} is ready`);
 }
 
 async function fix(site) {
-  await activate(site);
-  renderSites();
-  toast(registered && !registered.has(site) ? "Still not active. Try removing the site and adding it again." : `${site} is active`);
+  await activate([site]);
+  toast(isMissing(site) ? "Still not active. Try removing the site and adding it again." : `${site} is active`);
 }
 
 function removeSite(site) {
@@ -251,351 +206,238 @@ function removeSite(site) {
   dropSiteData(site);
   renderSites();
   toast(`Removed ${site}`);
-  els.siteInput.focus();
+  $("site-input").focus();
 }
 
 function dropSiteData(site) {
-  browser.storage.local.remove(`active:${site}`);
+  browser.storage.local.remove(activeKey(site));
   browser.permissions.remove({ origins: [patternFor(site)] }).catch(() => {});
   granted.delete(site);
 }
 
-// Every host permission granted to the add-on, in one call.
-async function grantedOrigins() {
-  try {
-    return new Set((await browser.permissions.getAll()).origins || []);
-  } catch {
-    return new Set(); // getAll unavailable: loadGranted asks site by site
-  }
-}
-
-// Which of `sites` have their host permission. One permissions.getAll()
-// covers the usual case; a site whose exact pattern isn't in it (say Firefox
-// lists it another way, or a broader grant covers it) is asked about on its own.
-async function loadGranted(sites, origins) {
-  origins = await (origins || grantedOrigins());
-  const unsure = sites.filter((s) => !origins.has(patternFor(s)));
-  const results = await Promise.all(
-    unsure.map((s) => browser.permissions.contains({ origins: [patternFor(s)] }).catch(() => false))
-  );
-  const extra = new Set(unsure.filter((_, i) => results[i]));
-  return new Set(sites.filter((s) => origins.has(patternFor(s)) || extra.has(s)));
-}
-
-// Granted but not registered: the background may just be catching up, so
-// those rows say "Starting…" until it has had a chance to register them.
-function missingSites() {
-  return registered ? state.sites.filter((s) => granted.has(s) && !registered.has(s)) : [];
-}
-
-// Asks the background to register the missing sites, then shows the result.
-async function settleMissing() {
-  const missing = missingSites();
-  if (missing.length) {
-    starting = new Set(missing);
-    renderSites();
-    await askBackgroundToSync();
-    registered = await loadRegistered();
-    starting = new Set();
-  }
-  renderSites();
-}
+// Granted but not registered.
+const isMissing = (site) => granted.has(site) && registered !== null && !registered.has(site);
 
 async function refreshPermissions() {
-  [granted, registered] = await Promise.all([loadGranted(state.sites), loadRegistered()]);
-  await settleMissing();
+  [granted, registered] = await Promise.all([loadGranted(), loadRegistered()]);
+  await activateMissing();
 }
 
-function statusChip(kind, label) {
-  const chip = document.createElement("span");
-  chip.className = `status ${kind}`;
-  chip.textContent = label;
-  return chip;
+// The background may just be catching up, so missing sites say "Starting…"
+// until it has had a chance to register them.
+async function activateMissing() {
+  const missing = state.sites.filter(isMissing);
+  if (missing.length) await activate(missing);
+  else renderSites();
+}
+
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+function button(className, text, onClick) {
+  const btn = element("button", className, text);
+  btn.type = "button";
+  btn.addEventListener("click", onClick);
+  return btn;
+}
+
+function siteRow(site) {
+  const main = element("div", "site-main", "");
+  main.append(element("span", "site-name", site));
+  const li = document.createElement("li");
+  li.append(main);
+
+  if (!granted.has(site)) {
+    main.append(button("grant", "Needs permission · tap to grant", () => grant(site)));
+  } else if (starting.has(site)) {
+    li.append(element("span", "status starting", "Starting…"));
+  } else if (isMissing(site)) {
+    main.append(button("grant", "Not active · tap to fix", () => fix(site)));
+  } else {
+    li.append(element("span", "status active", "Active"));
+  }
+
+  const remove = button("remove", "✕", () => removeSite(site));
+  remove.setAttribute("aria-label", `Remove ${site}`);
+  li.append(remove);
+  return li;
 }
 
 function renderSites() {
-  const items = state.sites.map((site) => {
-    const li = document.createElement("li");
-
-    const main = document.createElement("div");
-    main.className = "site-main";
-    const name = document.createElement("span");
-    name.className = "site-name";
-    name.textContent = site;
-    main.append(name);
-
-    li.append(main);
-
-    // One of: needs permission, starting, not active, or active.
-    if (!granted.has(site)) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "grant";
-      btn.textContent = "Needs permission · tap to grant";
-      btn.addEventListener("click", () => grant(site));
-      main.append(btn);
-    } else if (starting.has(site)) {
-      li.append(statusChip("starting", "Starting…"));
-    } else if (registered === null || registered.has(site)) {
-      li.append(statusChip("active", "Active"));
-    } else {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "grant";
-      btn.textContent = "Not active · tap to fix";
-      btn.addEventListener("click", () => fix(site));
-      main.append(btn);
-    }
-
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "remove";
-    remove.textContent = "✕";
-    remove.setAttribute("aria-label", `Remove ${site}`);
-    remove.addEventListener("click", () => removeSite(site));
-
-    li.append(remove);
-    return li;
-  });
-  els.list.replaceChildren(...items);
-  els.empty.hidden = state.sites.length > 0;
+  $("site-list").replaceChildren(...state.sites.map(siteRow));
+  $("sites-empty").hidden = state.sites.length > 0;
 }
 
 /* ---------- wait time ---------- */
 
 let customSecondsOpen = false; // "Custom" tapped, even if the value is a preset
+const secondsButtons = document.querySelectorAll("[data-seconds]");
 
 function renderSeconds() {
-  const custom = customSecondsOpen || !PRESETS.includes(state.seconds);
-  for (const b of els.presets) {
+  const custom = customSecondsOpen || !PRESET_SECONDS.includes(state.seconds);
+  for (const b of secondsButtons) {
     b.setAttribute("aria-pressed", String(!custom && Number(b.dataset.seconds) === state.seconds));
   }
-  els.customToggle.setAttribute("aria-pressed", String(custom));
-  els.customRow.hidden = !custom;
-  if (document.activeElement !== els.custom) {
-    els.custom.value = String(state.seconds);
-    els.custom.removeAttribute("aria-invalid");
-  }
+  $("custom-toggle").setAttribute("aria-pressed", String(custom));
+  $("custom-row").hidden = !custom;
+  showNumber($("custom-seconds"), "seconds");
 }
 
-for (const b of els.presets) {
+for (const b of secondsButtons) {
   b.addEventListener("click", () => {
     customSecondsOpen = false;
-    state.seconds = Number(b.dataset.seconds);
+    save("seconds", Number(b.dataset.seconds));
     renderSeconds();
-    save({ seconds: state.seconds });
   });
 }
 
-els.customToggle.addEventListener("click", () => {
+$("custom-toggle").addEventListener("click", () => {
   customSecondsOpen = true;
   renderSeconds();
-  els.custom.focus();
-  els.custom.select();
+  $("custom-seconds").focus();
+  $("custom-seconds").select();
 });
 
-const saveCustomSeconds = debounce(() => {
-  const n = clampInt(els.custom.value, 1, 3600);
-  els.custom.setAttribute("aria-invalid", n ? "false" : "true");
-  if (!n || n === state.seconds) return;
-  state.seconds = n;
-  save({ seconds: n });
-}, 600);
-
-els.custom.addEventListener("input", saveCustomSeconds);
-els.custom.addEventListener("blur", () => {
-  saveCustomSeconds.flush();
-  renderSeconds();
-});
+numberField($("custom-seconds"), "seconds", renderSeconds);
 
 /* ---------- message ---------- */
 
 let customMessageOpen = false; // "Write my own…" chosen
+const messageChoice = $("message-choice");
+const message = $("message");
 
-for (const [i, text] of MESSAGES.entries()) {
-  els.messageChoice.append(new Option(text, String(i)));
-}
-els.messageChoice.append(new Option("Write my own…", CUSTOM));
+messageChoice.append(...MESSAGES.map((text, i) => new Option(text, i)), new Option("Write my own…", CUSTOM));
 
 function renderMessage() {
   const preset = MESSAGES.indexOf(state.message);
   const custom = customMessageOpen || preset < 0;
-  els.messageChoice.value = custom ? CUSTOM : String(preset);
-  els.message.hidden = !custom;
-  if (document.activeElement !== els.message && preset < 0) {
-    els.message.value = state.message;
-  }
+  messageChoice.value = custom ? CUSTOM : String(preset);
+  message.hidden = !custom;
+  if (document.activeElement !== message && preset < 0) message.value = state.message;
 }
 
-els.messageChoice.addEventListener("change", () => {
-  if (els.messageChoice.value === CUSTOM) {
-    customMessageOpen = true;
-    els.message.value = MESSAGES.includes(state.message) ? "" : state.message;
+messageChoice.addEventListener("change", () => {
+  customMessageOpen = messageChoice.value === CUSTOM;
+  if (customMessageOpen) {
+    message.value = MESSAGES.includes(state.message) ? "" : state.message;
     renderMessage();
-    els.message.focus();
-    return;
+    message.focus();
+  } else {
+    save("message", MESSAGES[Number(messageChoice.value)]);
+    renderMessage();
   }
-  customMessageOpen = false;
-  state.message = MESSAGES[Number(els.messageChoice.value)];
-  renderMessage();
-  save({ message: state.message });
 });
 
-const saveMessage = debounce(() => {
-  const value = els.message.value.trim();
-  if (!value || value === state.message) return;
-  state.message = value;
-  save({ message: value });
-}, 600);
-
-els.message.addEventListener("input", saveMessage);
-els.message.addEventListener("blur", () => {
-  saveMessage.flush();
-  // Left empty: go back to showing the current message in the list.
-  if (!els.message.value.trim()) {
+saveWhileTyping(
+  message,
+  () => {
+    const value = message.value.trim();
+    if (value && value !== state.message) save("message", value);
+  },
+  () => {
+    // Left empty: go back to showing the current message in the list.
+    if (message.value.trim()) return;
     customMessageOpen = false;
     renderMessage();
   }
-});
+);
 
 /* ---------- when to ask ---------- */
 
+const modes = document.querySelectorAll('input[name="mode"]');
+const awayMinutes = $("away-minutes");
+
 function renderMode() {
-  for (const r of els.modes) r.checked = r.value === state.mode;
-  els.awayMinutes.disabled = state.mode !== "away";
-  if (document.activeElement !== els.awayMinutes) {
-    els.awayMinutes.value = String(state.awayMinutes);
-    els.awayMinutes.removeAttribute("aria-invalid");
-  }
+  for (const r of modes) r.checked = r.value === state.mode;
+  awayMinutes.disabled = state.mode !== "away";
+  showNumber(awayMinutes, "awayMinutes");
 }
 
-for (const r of els.modes) {
+for (const r of modes) {
   r.addEventListener("change", () => {
-    if (!r.checked) return;
-    state.mode = r.value;
+    save("mode", r.value);
     renderMode();
-    save({ mode: state.mode });
-    if (state.mode === "away") {
-      els.awayMinutes.focus();
-      els.awayMinutes.select();
+    if (r.value === "away") {
+      awayMinutes.focus();
+      awayMinutes.select();
     }
   });
 }
 
-const saveMinutes = debounce(() => {
-  const n = clampInt(els.awayMinutes.value, 1, 1440);
-  els.awayMinutes.setAttribute("aria-invalid", n ? "false" : "true");
-  if (!n || n === state.awayMinutes) return;
-  state.awayMinutes = n;
-  save({ awayMinutes: n });
-}, 600);
+numberField(awayMinutes, "awayMinutes", renderMode);
 
-els.awayMinutes.addEventListener("input", saveMinutes);
-els.awayMinutes.addEventListener("blur", () => {
-  saveMinutes.flush();
-  renderMode();
-});
+/* ---------- switches, theme and pause screen size ---------- */
 
-for (const [el, key] of [
-  [els.askRestore, "askOnRestore"],
-  [els.askReturn, "askOnReturn"],
-  [els.showStats, "showStatsOnPause"],
-]) {
-  el.addEventListener("change", () => {
-    state[key] = el.checked;
-    save({ [key]: el.checked });
-  });
-}
+const SWITCHES = {
+  "ask-restore": "askOnRestore",
+  "ask-return": "askOnReturn",
+  "show-stats": "showStatsOnPause",
+};
+const BUTTON_GROUPS = {
+  "data-theme-choice": "theme",
+  "data-size-choice": "size",
+};
 
-function renderToggles() {
-  els.askRestore.checked = !!state.askOnRestore;
-  els.askReturn.checked = !!state.askOnReturn;
-  els.showStats.checked = !!state.showStatsOnPause;
-}
-
-/* ---------- usage ---------- */
-
-const pad = (n) => String(n).padStart(2, "0");
-const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
-const dayKey = (d) => `${monthKey(d)}-${pad(d.getDate())}`;
-
-function formatDuration(ms) {
-  const minutes = Math.floor(ms / 60_000);
-  if (ms > 0 && minutes === 0) return "<1m";
-  const h = Math.floor(minutes / 60);
-  return h ? `${h}h ${minutes % 60}m` : `${minutes}m`;
-}
-
-function renderStats() {
-  const s = state.stats || {};
-  const now = new Date();
-  // Totals saved on an earlier day or month count as zero now.
-  const today = s.day === dayKey(now);
-  const month = s.month === monthKey(now);
-  const visitsDay = today ? s.dayVisits || 0 : 0;
-  const visitsMonth = month ? s.monthVisits || 0 : 0;
-  els.visitsDay.textContent = String(visitsDay);
-  els.visitsDayUnit.textContent = visitsDay === 1 ? "visit" : "visits";
-  els.visitsMonth.textContent = String(visitsMonth);
-  els.visitsMonthUnit.textContent = visitsMonth === 1 ? "visit" : "visits";
-  els.timeDay.textContent = formatDuration(today ? s.dayMs || 0 : 0);
-  els.timeMonth.textContent = formatDuration(month ? s.monthMs || 0 : 0);
-
-  // Time saved = times turned back × your average visit length. The
-  // average uses all-time totals; before 1.2.0 only this month's existed.
-  const backDay = today ? s.dayBack || 0 : 0;
-  const backMonth = month ? s.monthBack || 0 : 0;
-  els.backDay.textContent = String(backDay);
-  els.backMonth.textContent = String(backMonth);
-  const visits = s.allVisits ?? (month ? s.monthVisits || 0 : 0);
-  const spent = s.allMs ?? (month ? s.monthMs || 0 : 0);
-  const avg = visits > 0 ? spent / visits : null;
-  els.savedDay.textContent = avg === null ? "—" : formatDuration(backDay * avg);
-  els.savedMonth.textContent = avg === null ? "—" : formatDuration(backMonth * avg);
-  els.savedNote.textContent =
-    avg === null
-      ? "Time saved shows up after your first visit, once there's an average to go by."
-      : `Time saved is an estimate: each time you turned back × your average visit (${formatDuration(avg)}).`;
-}
-
-/* ---------- theme ---------- */
-
-function renderTheme() {
-  for (const b of els.themes) {
-    b.setAttribute("aria-pressed", String(b.dataset.themeChoice === state.theme));
+function renderChoices() {
+  for (const [id, key] of Object.entries(SWITCHES)) $(id).checked = !!state[key];
+  for (const [attr, key] of Object.entries(BUTTON_GROUPS)) {
+    for (const b of document.querySelectorAll(`[${attr}]`)) {
+      b.setAttribute("aria-pressed", String(b.getAttribute(attr) === state[key]));
+    }
   }
   applyTheme(state.theme);
 }
 
-for (const b of els.themes) {
-  b.addEventListener("click", () => {
-    state.theme = b.dataset.themeChoice;
-    renderTheme();
-    save({ theme: state.theme });
-  });
+for (const [id, key] of Object.entries(SWITCHES)) {
+  $(id).addEventListener("change", () => save(key, $(id).checked));
 }
 
-/* ---------- pause screen size ---------- */
-
-function renderSize() {
-  for (const b of els.sizes) {
-    b.setAttribute("aria-pressed", String(b.dataset.sizeChoice === state.size));
+for (const [attr, key] of Object.entries(BUTTON_GROUPS)) {
+  for (const b of document.querySelectorAll(`[${attr}]`)) {
+    b.addEventListener("click", () => {
+      save(key, b.getAttribute(attr));
+      renderChoices();
+    });
   }
 }
 
-for (const b of els.sizes) {
-  b.addEventListener("click", () => {
-    state.size = b.dataset.sizeChoice;
-    renderSize();
-    save({ size: state.size });
-  });
+/* ---------- usage ---------- */
+
+// Also in content/pause.js, which can't load shared.js.
+function formatDuration(ms) {
+  const minutes = Math.floor(ms / 60_000);
+  if (ms > 0 && minutes === 0) return "<1m";
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
 }
 
-/* ---------- counter ---------- */
+function renderStats() {
+  const usage = usageNow(state.stats);
+  // Time saved = times turned back × your average visit length. The
+  // average uses all-time totals; before 1.2.0 only this month's existed.
+  const { allVisits = usage.monthVisits, allMs = usage.monthMs } = state.stats || {};
+  const average = allVisits > 0 ? allMs / allVisits : null;
 
-function renderCounter() {
+  for (const period of ["day", "month"]) {
+    const visits = usage[`${period}Visits`];
+    const back = usage[`${period}Back`];
+    $(`visits-${period}`).textContent = visits;
+    $(`visits-${period}-unit`).textContent = visits === 1 ? "visit" : "visits";
+    $(`time-${period}`).textContent = formatDuration(usage[`${period}Ms`]);
+    $(`back-${period}`).textContent = back;
+    $(`saved-${period}`).textContent = average === null ? "—" : formatDuration(back * average);
+  }
+  $("saved-note").textContent =
+    average === null
+      ? "Time saved shows up after your first visit, once there's an average to go by."
+      : `Time saved is an estimate: each time you turned back × your average visit (${formatDuration(average)}).`;
+
   const n = state.turnedBack;
-  els.counter.textContent = `You've turned back ${n} ${n === 1 ? "time" : "times"}.`;
+  $("counter").textContent = `You've turned back ${n} ${n === 1 ? "time" : "times"}.`;
 }
 
 /* ---------- wiring ---------- */
@@ -605,16 +447,13 @@ function renderAll() {
   renderSeconds();
   renderMessage();
   renderMode();
-  renderToggles();
-  renderTheme();
-  renderSize();
-  renderCounter();
+  renderChoices();
   renderStats();
 }
 
 browser.storage.onChanged.addListener((changes, area) => {
   if (area !== "local") return;
-  const keys = Object.keys(DEFAULTS).filter((key) => key in changes);
+  const keys = Object.keys(state).filter((key) => key in changes);
   if (!keys.length) return; // e.g. "active:<site>" heartbeats
   for (const key of keys) state[key] = changes[key].newValue ?? DEFAULTS[key];
   // Stats change every 30 s while a site is open: redraw only the tiles,
@@ -627,24 +466,19 @@ browser.storage.onChanged.addListener((changes, area) => {
 browser.permissions.onAdded.addListener(refreshPermissions);
 browser.permissions.onRemoved.addListener(refreshPermissions);
 
-els.form.addEventListener("submit", onAdd);
-els.siteInput.addEventListener("input", () => showSiteError(""));
+$("add-form").addEventListener("submit", onAdd);
+$("site-input").addEventListener("input", () => showSiteError(""));
 
 (async function init() {
   // Settings, permissions and registrations are all read before the first
   // draw, so a granted site never flashes "Needs permission" and the list
   // doesn't jump once they arrive.
-  const [stored, origins, reg] = await Promise.all([
-    browser.storage.local.get(DEFAULTS),
-    grantedOrigins(),
-    loadRegistered(),
-  ]);
-  state = { ...DEFAULTS, ...stored };
+  const origins = grantedOrigins();
+  [state, registered] = await Promise.all([browser.storage.local.get(state), loadRegistered()]);
   if (!Array.isArray(state.sites)) state.sites = [];
-  granted = await loadGranted(state.sites, origins);
-  registered = reg;
-  starting = new Set(missingSites());
+  granted = await loadGranted(origins);
+  for (const site of state.sites.filter(isMissing)) starting.add(site);
   renderAll();
-  if (!state.sites.length) els.siteInput.focus();
-  await settleMissing();
+  if (!state.sites.length) $("site-input").focus();
+  await activateMissing();
 })();

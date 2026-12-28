@@ -7,6 +7,7 @@
 const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright");
+const { todayKeys, settingsMock } = require("../tests/helpers");
 
 const ROOT = path.resolve(__dirname, "..");
 const OUT = path.resolve(process.argv[2] || path.join(ROOT, "store"));
@@ -19,37 +20,13 @@ const USAGE = {
   allVisits: 41, allMs: 372 * 60_000,
 };
 
-// Runs in the settings page before options.js.
-function settingsMock(usage) {
-  const now = new Date();
-  const pad = (n) => String(n).padStart(2, "0");
-  const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
-  const day = `${month}-${pad(now.getDate())}`;
-  const data = {
-    sites: ["reddit.com", "youtube.com", "instagram.com"],
-    seconds: 10, mode: "every", awayMinutes: 15, message: "Is this really needed?",
-    askOnRestore: true, askOnReturn: false, showStatsOnPause: true, theme: "auto", turnedBack: 52,
-    stats: { day, month, ...usage },
-  };
-  const ev = () => ({ addListener() {} });
-  window.browser = {
-    storage: {
-      local: {
-        async get(k) { return Object.fromEntries(Object.entries(k).map(([x, d]) => [x, x in data ? data[x] : d])); },
-        async set() {},
-        async remove() {},
-      },
-      onChanged: ev(),
-    },
-    permissions: {
-      async contains() { return true; }, async request() { return true; }, async remove() { return true; },
-      onAdded: ev(), onRemoved: ev(),
-    },
-    // Every site's pause script is registered, so each row shows "Active".
-    scripting: { async getRegisteredContentScripts() { return data.sites.map((site) => ({ id: "site:" + site })); } },
-    runtime: { async sendMessage() {} },
-  };
-}
+const SITES = ["reddit.com", "youtube.com", "instagram.com"];
+const SETTINGS = {
+  // Every site is granted and registered, so each row shows "Active".
+  granted0: ["*://*/*"],
+  registered0: SITES,
+  data: { sites: SITES, showStatsOnPause: true, turnedBack: 52, stats: { ...todayKeys(), ...USAGE } },
+};
 
 // Runs in the "site" page before pause.js.
 function pauseMock({ src, usage }) {
@@ -79,7 +56,7 @@ async function pauseShot(browser, file, { colorScheme, usage = null, waitMs }) {
 async function settingsShot(browser, file, { colorScheme, scrollToBottom = false }) {
   const ctx = await browser.newContext({ ...PHONE, colorScheme });
   const page = await ctx.newPage();
-  await page.addInitScript(settingsMock, USAGE);
+  await page.addInitScript(settingsMock, SETTINGS);
   await page.goto("file://" + path.join(ROOT, "options/options.html"));
   await page.waitForTimeout(400);
   if (scrollToBottom) {

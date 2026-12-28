@@ -17,6 +17,7 @@
   ],
   "background": {
     "scripts": [
+      "options/shared.js",
       "background.js"
     ]
   },

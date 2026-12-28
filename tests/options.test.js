@@ -5,64 +5,19 @@
 // Set SCREENSHOT_DIR=some/dir to also save light/dark screenshots.
 const path = require("path");
 const { chromium } = require("playwright");
+const { ok, finish, todayKeys, settingsMock } = require("./helpers");
 
 const PAGE_URL = "file://" + path.resolve(__dirname, "../options/options.html");
 const OUT = process.env.SCREENSHOT_DIR;
-let failures = 0;
-const ok = (cond, name) => {
-  console.log(`${cond ? "PASS" : "FAIL"}  ${name}`);
-  if (!cond) failures++;
-};
 
-// Runs in the page before options.js.
-const mock = ({ granted0, registered0 = [], syncBroken = false }) => {
-  const now = new Date(), pad = (n) => String(n).padStart(2, "0");
-  const month = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`, day = `${month}-${pad(now.getDate())}`;
-  const data = {
-    sites: ["reddit.com", "youtube.com"], seconds: 10, mode: "every", awayMinutes: 15, turnedBack: 7,
-    stats: { day, dayVisits: 3, dayMs: 42 * 60_000, dayBack: 2, month, monthVisits: 41, monthMs: 320 * 60_000, monthBack: 10, allVisits: 41, allMs: 320 * 60_000 },
-  };
-  const granted = new Set(granted0);
-  // Sites whose pause script is registered. The background registers a
-  // granted site when it gets the "sync" message, unless window.__syncBroken.
-  const registered = new Set(registered0);
-  window.__syncBroken = syncBroken;
-  const L = { st: [], pa: [], pr: [] };
-  const ev = (a) => ({ addListener: (f) => a.push(f) });
-  window.__data = data;
-  window.browser = {
-    storage: {
-      local: {
-        async get(k) { return Object.fromEntries(Object.entries(k).map(([x, d]) => [x, x in data ? data[x] : d])); },
-        async set(o) {
-          const c = {};
-          for (const [k, v] of Object.entries(o)) { c[k] = { newValue: v }; data[k] = v; }
-          L.st.forEach((f) => f(c, "local"));
-        },
-        async remove(k) { delete data[k]; },
-      },
-      onChanged: ev(L.st),
-    },
-    permissions: {
-      async contains({ origins }) { (window.__asked = window.__asked || []).push(...origins); return origins.every((o) => granted.has(o) || granted.has("*://*/*")); },
-      async getAll() { return { permissions: ["storage", "scripting"], origins: [...granted] }; },
-      async request({ origins }) { origins.forEach((o) => granted.add(o)); L.pa.forEach((f) => f()); return true; },
-      async remove({ origins }) { origins.forEach((o) => granted.delete(o)); return true; },
-      onAdded: ev(L.pa),
-      onRemoved: ev(L.pr),
-    },
-    scripting: {
-      async getRegisteredContentScripts() { return [...registered].map((site) => ({ id: "site:" + site })); },
-    },
-    runtime: {
-      async sendMessage(m) {
-        if (m && m.type === "sync" && !window.__syncBroken) {
-          for (const site of data.sites) if (granted.has(`*://*.${site}/*`)) registered.add(site);
-        }
-      },
-    },
-  };
-};
+const sampleData = () => ({
+  sites: ["reddit.com", "youtube.com"], seconds: 10, mode: "every", awayMinutes: 15, turnedBack: 7,
+  stats: {
+    ...todayKeys(), dayVisits: 3, dayMs: 42 * 60_000, dayBack: 2, monthVisits: 41, monthMs: 320 * 60_000, monthBack: 10,
+    allVisits: 41, allMs: 320 * 60_000,
+  },
+});
+const BOTH = ["*://*.reddit.com/*", "*://*.youtube.com/*"];
 
 // Runs in the page before options.js: records what the site list showed at
 // any moment while the page was loading.
@@ -85,13 +40,23 @@ const watchFirstDraw = () => {
 (async () => {
   console.log("# settings page");
   const browser = await chromium.launch();
-  for (const colorScheme of ["light", "dark"]) {
-    const ctx = await browser.newContext({ viewport: { width: 360, height: 820 }, deviceScaleFactor: 2, colorScheme });
+
+  // Opens the settings page with the given settingsMock options. `init` runs in
+  // the page after the mock is set up.
+  async function open(mock, init = () => {}, context = {}) {
+    const ctx = await browser.newContext({ viewport: { width: 360, height: 820 }, ...context });
     const p = await ctx.newPage();
     p.on("pageerror", (e) => ok(false, `no page errors (${e.message})`));
-    await p.addInitScript(mock, { granted0: ["*://*.reddit.com/*"], registered0: ["reddit.com"] });
+    await p.addInitScript(settingsMock, { data: sampleData(), ...mock });
+    await p.addInitScript(init);
     await p.addInitScript(watchFirstDraw);
     await p.goto(PAGE_URL);
+    return p;
+  }
+  const row = (p, site) => p.locator("#site-list li", { hasText: site });
+
+  for (const colorScheme of ["light", "dark"]) {
+    const p = await open({ granted0: BOTH.slice(0, 1), registered0: ["reddit.com"] }, undefined, { deviceScaleFactor: 2, colorScheme });
     await p.waitForTimeout(300);
     const data = () => p.evaluate(() => window.__data);
 
@@ -101,18 +66,17 @@ const watchFirstDraw = () => {
       ok(!seen.redditNeedsPermission, "a granted site never flashes 'Needs permission' while loading");
       ok(!seen.emptyShown, "the empty-list text never flashes when sites exist");
       ok(seen.firstListSize === 2, "the whole list appears at once (first draw had " + seen.firstListSize + " rows)");
-      ok(!(await p.evaluate(() => window.__asked || [])).includes("*://*.reddit.com/*"),
+      ok(!(await p.evaluate(() => window.__asked)).includes("*://*.reddit.com/*"),
         "a granted site's permission comes from getAll(), not a call of its own");
       // Sites
       ok(await p.isVisible("text=Needs permission"), "site without permission shows 'needs permission'");
-      const row = (site) => p.locator("#site-list li", { hasText: site });
-      ok((await row("reddit.com").locator(".status.active").textContent()) === "Active", "a granted, registered site shows Active");
-      ok((await row("youtube.com").locator(".status").count()) === 0, "a site without permission doesn't show Active");
+      ok((await row(p, "reddit.com").locator(".status.active").textContent()) === "Active", "a granted, registered site shows Active");
+      ok((await row(p, "youtube.com").locator(".status").count()) === 0, "a site without permission doesn't show Active");
       await p.fill("#site-input", "https://www.Instagram.com/explore/");
       await p.press("#site-input", "Enter");
       await p.waitForTimeout(100);
       ok((await data()).sites.includes("instagram.com"), "loose URL is normalized to instagram.com");
-      await p.locator("#site-list li", { hasText: "instagram.com" }).locator(".status.active").waitFor({ timeout: 3000 });
+      await row(p, "instagram.com").locator(".status.active").waitFor({ timeout: 3000 });
       ok(true, "a newly added site becomes Active once the background registers it");
       await p.fill("#site-input", "old.reddit.com");
       await p.press("#site-input", "Enter");
@@ -193,24 +157,16 @@ const watchFirstDraw = () => {
       await p.waitForTimeout(2000); // let the "Saved" toast fade
       await p.screenshot({ path: path.join(OUT, `settings-${colorScheme}.png`), fullPage: true });
     }
-    await ctx.close();
+    await p.context().close();
   }
   // Granted but not registered, and the background can't fix it: the row says
   // so and offers a fix; once the background works again, tapping it works.
   {
-    const ctx = await browser.newContext({ viewport: { width: 360, height: 820 } });
-    const p = await ctx.newPage();
-    p.on("pageerror", (e) => ok(false, `no page errors (${e.message})`));
-    await p.addInitScript(mock, {
-      granted0: ["*://*.reddit.com/*", "*://*.youtube.com/*"],
-      registered0: ["reddit.com"],
-      syncBroken: true,
-    });
-    await p.goto(PAGE_URL);
-    const yt = p.locator("#site-list li", { hasText: "youtube.com" });
+    const p = await open({ granted0: BOTH, registered0: ["reddit.com"], syncBroken: true });
+    const yt = row(p, "youtube.com");
     await yt.locator(".grant").waitFor({ timeout: 3000 });
     ok((await yt.locator(".grant").textContent()) === "Not active · tap to fix", "granted but unregistered: 'Not active · tap to fix'");
-    ok((await p.locator("#site-list li", { hasText: "reddit.com" }).locator(".status.active").count()) === 1, "other sites still show Active");
+    ok((await row(p, "reddit.com").locator(".status.active").count()) === 1, "other sites still show Active");
     await yt.locator(".grant").click();
     await p.waitForTimeout(200);
     ok((await yt.locator(".grant").count()) === 1, "still broken: the fix button stays");
@@ -218,55 +174,40 @@ const watchFirstDraw = () => {
     await yt.locator(".grant").click();
     await yt.locator(".status.active").waitFor({ timeout: 3000 });
     ok(true, "tapping the fix button activates the site once the background works");
-    await ctx.close();
+    await p.context().close();
   }
 
   // No scripting API at all (can't tell): granted sites just show Active.
   {
-    const ctx = await browser.newContext({ viewport: { width: 360, height: 820 } });
-    const p = await ctx.newPage();
-    await p.addInitScript(mock, { granted0: ["*://*.reddit.com/*", "*://*.youtube.com/*"] });
-    await p.addInitScript(() => { delete window.browser.scripting; });
-    await p.goto(PAGE_URL);
-    await p.locator("#site-list li", { hasText: "youtube.com" }).locator(".status.active").waitFor({ timeout: 3000 });
+    const p = await open({ granted0: BOTH }, () => { delete window.browser.scripting; });
+    await row(p, "youtube.com").locator(".status.active").waitFor({ timeout: 3000 });
     ok(true, "when registration can't be checked, granted sites show Active instead of an alarm");
-    await ctx.close();
+    await p.context().close();
   }
 
   // No permissions.getAll(), or a broad grant that covers every site: each
   // site is then checked on its own, and granted sites still show Active.
   for (const [name, opts, init] of [
-    ["without getAll", { granted0: ["*://*.reddit.com/*", "*://*.youtube.com/*"], registered0: ["reddit.com", "youtube.com"] },
+    ["without getAll", { granted0: BOTH, registered0: ["reddit.com", "youtube.com"] },
       () => { delete window.browser.permissions.getAll; }],
-    ["with an all-sites grant", { granted0: ["*://*/*"], registered0: ["reddit.com", "youtube.com"] }, () => {}],
+    ["with an all-sites grant", { granted0: ["*://*/*"], registered0: ["reddit.com", "youtube.com"] }],
   ]) {
-    const ctx = await browser.newContext({ viewport: { width: 360, height: 820 } });
-    const p = await ctx.newPage();
-    p.on("pageerror", (e) => ok(false, `no page errors (${e.message})`));
-    await p.addInitScript(mock, opts);
-    await p.addInitScript(init);
-    await p.addInitScript(watchFirstDraw);
-    await p.goto(PAGE_URL);
-    await p.locator("#site-list li", { hasText: "youtube.com" }).locator(".status.active").waitFor({ timeout: 3000 });
+    const p = await open(opts, init);
+    await row(p, "youtube.com").locator(".status.active").waitFor({ timeout: 3000 });
     ok((await p.locator("#site-list .status.active").count()) === 2, `${name}: granted sites show Active`);
     ok(!(await p.evaluate(() => window.__seen.redditNeedsPermission)), `${name}: no 'Needs permission' flash`);
-    await ctx.close();
+    await p.context().close();
   }
 
   // An empty list shows the hint and focuses the field.
   {
-    const ctx = await browser.newContext({ viewport: { width: 360, height: 820 } });
-    const p = await ctx.newPage();
-    await p.addInitScript(mock, { granted0: [] });
-    await p.addInitScript(() => { window.__data.sites = []; });
-    await p.goto(PAGE_URL);
+    const p = await open({ granted0: [] }, () => { window.__data.sites = []; });
     await p.waitForTimeout(200);
     ok(await p.isVisible("#sites-empty"), "no sites: the empty-list hint shows");
     ok(await p.evaluate(() => document.activeElement.id === "site-input"), "no sites: the site field is focused");
-    await ctx.close();
+    await p.context().close();
   }
 
   await browser.close();
-  console.log(failures ? `\n${failures} FAILED` : "\nALL PASSED");
-  process.exit(failures ? 1 : 0);
+  finish();
 })();
