@@ -243,11 +243,13 @@ async function handleCheck(host, tabId, reason, priv) {
 }
 
 async function handleContinue(site, tabId, priv) {
-  if (!(await getSites()).includes(site)) return;
-  await Promise.all([
-    !priv && addStats(1, null, 0, { [activeKey(site)]: Date.now() }),
-    tabId != null && browser.storage.session.set({ [allowKey(tabId)]: site }),
-  ]);
+  const sites = await getSites();
+  if (!sites.includes(site)) return;
+  const writes = [];
+  // Private tabs: nothing is written to storage.local (no stats either).
+  if (!priv) writes.push(addStats(1, null, 0, { [activeKey(site)]: Date.now() }));
+  if (tabId != null) writes.push(browser.storage.session.set({ [allowKey(tabId)]: site }));
+  await Promise.all(writes);
 }
 
 async function markActive(site, ms, at, priv) {

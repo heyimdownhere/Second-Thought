@@ -362,7 +362,7 @@
     overlay = { host, els, info, timer: null, shownAt: 0 };
     document.documentElement.appendChild(host);
     keepOnTop();
-    startCountdown();
+    startCountdown(Math.max(1, Number(info.seconds) || 10));
   }
 
   // The page's background color (<html>'s, or else <body>'s) if it's fully
@@ -405,10 +405,10 @@
 
   const MAX_TICK = 5000;
 
-  function startCountdown() {
+  function startCountdown(seconds) {
     const o = overlay;
     stopCountdown();
-    o.total = Math.max(1, Number(o.info.seconds) || 10) * 1000;
+    o.total = seconds * 1000;
     o.remaining = o.total;
     o.lastTick = performance.now();
     o.wasVisible = document.visibilityState === "visible";
@@ -626,7 +626,7 @@
     if (overlay) {
       overlay.leaving = false;
       overlay.els.nope.style.opacity = "";
-      startCountdown();
+      startCountdown(Math.max(1, Number(overlay.info.seconds) || 10));
     } else {
       check();
     }
