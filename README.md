@@ -79,4 +79,4 @@ Found a bug or have an idea? [Open an issue](https://github.com/heyimdownhere/Se
 
 ## License
 
-MIT
+GPL-3.0 (see [LICENSE](LICENSE); versions up to 2027-01-01 were MIT)
